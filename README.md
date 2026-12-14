@@ -61,7 +61,7 @@ Construido mediante el flujo secuencial Zero-Bloat **`/fixers`** (1 orquestador 
 ## Instalación y Comandos de Terminal
 
 ### Requisitos previos
-- **Node.js `>= 22.10`** (necesario para `node:sqlite` nativo sin binarios C++).
+- **Node.js `>= 22.13`** (necesario para `node:sqlite` nativo sin binarios C++).
 - **Git** instalado.
 
 ### 1. Clonar e instalar dependencias (Windows PowerShell / Linux / macOS)
