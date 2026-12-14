@@ -1,0 +1,78 @@
+{
+  "name": "localdoctors",
+  "version": "2.0.0",
+  "description": "LocalDoctors — Sistema local de gestión clínica para médicos",
+  "main": "dist/electron/main.js",
+  "scripts": {
+    "build": "npm run build:backend && npm run build:frontend && npm run build:electron",
+    "build:backend": "tsc",
+    "build:frontend": "npm --prefix frontend run build",
+    "build:electron": "tsc -p electron/tsconfig.json",
+    "package:win": "npm run build && electron-builder --win nsis",
+    "package:chromeos": "npm run build && node portable-chromeos/package-chromeos.mjs",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "db:seed": "tsx src/database/seed.ts",
+    "db:reset": "node -e \"const fs=require('fs');for(const f of ['healthtrack.db','healthtrack.db-wal','healthtrack.db-shm'])fs.rmSync(f,{force:true})\" && tsx src/database/seed.ts"
+  },
+  "build": {
+    "appId": "com.localdoctors.app",
+    "productName": "LocalDoctors",
+    "compression": "normal",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "electron/assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "LocalDoctors"
+    }
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "express": "^4.18.2",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "yazl": "^3.0.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.5",
+    "@types/multer": "^1.4.12",
+    "@types/node": "^22.10.0",
+    "@types/supertest": "^6.0.2",
+    "@types/yazl": "^3.0.0",
+    "@vitest/coverage-v8": "^1.2.2",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "supertest": "^7.0.0",
+    "tsx": "^4.7.0",
+    "typescript": "^5.3.3",
+    "vitest": "^1.2.2"
+  }
+}

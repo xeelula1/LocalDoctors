@@ -1,0 +1,29 @@
+:root {
+  /* Paleta médica azul / teal / pizarra */
+  --ld-bg-app: #f8fafc;
+  --ld-bg-surface: #ffffff;
+  --ld-bg-muted: #f1f5f9;
+  --ld-border: #e2e8f0;
+  --ld-border-strong: #cbd5e1;
+
+  --ld-text-primary: #0f172a;
+  --ld-text-secondary: #475569;
+  --ld-text-muted: #64748b;
+
+  --ld-brand-primary: #0369a1;
+  --ld-brand-primary-hover: #075985;
+  --ld-brand-primary-soft: #e0f2fe;
+  --ld-brand-teal: #0d9488;
+  --ld-brand-teal-soft: #ccfbf1;
+
+  --ld-status-success: #047857;
+  --ld-status-warning: #b45309;
+  --ld-status-danger: #be123c;
+
+  /* Tipografía y radios */
+  --ld-font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, 'Roboto', sans-serif;
+  --ld-radius-sm: 0.5rem;
+  --ld-radius-md: 0.75rem;
+  --ld-radius-lg: 1rem;
+  --ld-space-panel: 1.25rem;
+}

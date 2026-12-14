@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.db
+*.db-shm
+*.db-wal
+*.db.bak.*
+.jwt_secret
+.env
+.env.local
+coverage/
+release/

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LocalDoctors
+Comment=Sistema local de gestión clínica para médicos
+Exec=bash -c 'cd "$(dirname "%k")" && ./iniciar-localdoctors.sh'
+Icon=localdoctors
+Terminal=false
+Categories=Office;MedicalSoftware;
+StartupNotify=true
