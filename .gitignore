@@ -18,3 +18,6 @@ storage/
 tmp/
 *.sqlite
 *.sqlite3
+.agents/
+XEEL_STATE.md
+docs/

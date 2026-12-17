@@ -124,10 +124,3 @@ cd ~/LocalDoctors
 chmod +x iniciar-localdoctors.sh
 ./iniciar-localdoctors.sh
 ```
-
----
-
-## Documentación Técnica
-- [docs/PRD.md](docs/PRD.md) — Requisitos y criterios de aceptación MVP / v2.1.
-- [docs/ARQ.md](docs/ARQ.md) — Arquitectura y fichas técnicas `MOD-01..MOD-10`.
-- [docs/API_CONTRACT.md](docs/API_CONTRACT.md) — Contrato completo de las 37 rutas REST.
