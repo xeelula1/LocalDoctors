@@ -9,16 +9,19 @@ export interface AppConfig {
   nodeEnv: string;
   dataDir: string;
   storageDir: string;
+  tmpDir: string;
   dbPath: string;
   legacyDbPath: string | null;
   jwtSecret: string;
   jwtExpiresIn: string;
   maxFileSizeBytes: number;
+  backupMaxZipBytes: number;
   maxRecentSessions: number;
   reminderWindowHours: number;
 }
 
-const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024;
+export const MAX_FILE_SIZE_BYTES = 200 * 1024 * 1024;
+export const BACKUP_MAX_ZIP_BYTES = 500 * 1024 * 1024;
 const MAX_RECENT_SESSIONS = 3;
 const REMINDER_WINDOW_HOURS = 24;
 const SECRET_FILE_NAME = '.jwt_secret';
@@ -98,6 +101,7 @@ export function getConfig(
     ? path.resolve(overrides.dataDir)
     : resolveDefaultDataDir();
   const storageDir = path.join(dataDir, 'storage');
+  const tmpDir = path.join(dataDir, 'tmp');
 
   const envDbPath = process.env.DB_PATH?.trim();
   const dbPath =
@@ -129,11 +133,13 @@ export function getConfig(
     nodeEnv,
     dataDir,
     storageDir,
+    tmpDir,
     dbPath,
     legacyDbPath,
     jwtSecret,
     jwtExpiresIn,
     maxFileSizeBytes: MAX_FILE_SIZE_BYTES,
+    backupMaxZipBytes: BACKUP_MAX_ZIP_BYTES,
     maxRecentSessions: MAX_RECENT_SESSIONS,
     reminderWindowHours: REMINDER_WINDOW_HOURS,
   };

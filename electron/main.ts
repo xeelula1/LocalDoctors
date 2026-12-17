@@ -179,6 +179,10 @@ async function stopChildProcess(child: ChildProcess): Promise<void> {
 }
 
 async function startEmbeddedBackend(userDataDir: string): Promise<BackendProcessHandle> {
+  if (app.isPackaged) {
+    process.env.NODE_ENV = 'production';
+  }
+
   const entryPath = resolveBackendEntryPath();
   const frontendDistDir = resolveFrontendDistDir();
 
@@ -258,6 +262,29 @@ export function createMainWindow(port: number): BrowserWindow {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  const allowedOrigin = `http://127.0.0.1:${port}`;
+  win.webContents.on('will-navigate', (event, navigationUrl) => {
+    try {
+      const parsed = new URL(navigationUrl);
+      if (parsed.protocol === 'blob:' || parsed.origin === allowedOrigin) {
+        return;
+      }
+    } catch {
+      // Invalid URL - block navigation.
+    }
+    event.preventDefault();
+  });
+
+  win.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+
+  win.webContents.session.setPermissionRequestHandler((_wc, _perm, callback) => {
+    callback(false);
   });
 
   win.on('close', (event) => {

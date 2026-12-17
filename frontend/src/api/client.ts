@@ -137,7 +137,11 @@ function extractFilenameFromHeader(contentDisposition: string | null, fallback: 
   return raw ? raw.trim() : fallback;
 }
 
-export async function apiDownload(path: string, fallbackFilename: string): Promise<string> {
+export async function apiFetchBlob(
+  path: string,
+  fallbackFilename = 'archivo',
+  signal?: AbortSignal,
+): Promise<{ blob: Blob; filename: string; contentType: string }> {
   const token = getAuthToken();
   const headers: Record<string, string> = {};
   if (token) {
@@ -147,6 +151,7 @@ export async function apiDownload(path: string, fallbackFilename: string): Promi
   const response = await fetch(path, {
     method: 'GET',
     headers,
+    signal,
   });
 
   if (!response.ok) {
@@ -161,9 +166,13 @@ export async function apiDownload(path: string, fallbackFilename: string): Promi
     response.headers.get('Content-Disposition'),
     fallbackFilename,
   );
+  const contentType = response.headers.get('Content-Type') ?? 'application/octet-stream';
   const blob = await response.blob();
-  const objectUrl = URL.createObjectURL(blob);
+  return { blob, filename, contentType };
+}
 
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob);
   try {
     const link = document.createElement('a');
     link.href = objectUrl;
@@ -174,6 +183,10 @@ export async function apiDownload(path: string, fallbackFilename: string): Promi
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
 
+export async function apiDownload(path: string, fallbackFilename: string): Promise<string> {
+  const { blob, filename } = await apiFetchBlob(path, fallbackFilename);
+  triggerBlobDownload(blob, filename);
   return filename;
 }

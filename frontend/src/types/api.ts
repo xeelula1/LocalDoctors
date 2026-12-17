@@ -159,6 +159,7 @@ export interface AppointmentReminderDTO {
   date_time: string;
   reason: string;
   hours_remaining: number;
+  day_label: 'Hoy' | 'Mañana';
   message: string;
 }
 
@@ -236,4 +237,65 @@ export interface SearchResponseDTO {
     file_date: string;
   }>;
   actions: SearchActionItem[];
+}
+
+export interface RecipeMargins {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+  fontSize: number;
+}
+
+export interface RecipeTemplateDTO {
+  id: number;
+  doctor_id: number;
+  name: string;
+  file_type: 'pdf' | 'docx';
+  original_name: string;
+  relative_path: string;
+  margins: RecipeMargins;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface PatientRecipeDTO {
+  id: number;
+  doctor_id: number;
+  patient_id: number;
+  appointment_id: number | null;
+  template_id: number | null;
+  patient_name: string;
+  recipe_text: string;
+  issue_date?: string;
+  file_type: 'pdf' | 'docx';
+  original_name: string;
+  relative_path: string;
+  created_at: string;
+}
+
+export interface CreatePatientRecipePayload {
+  appointment_id?: number | null;
+  template_id?: number | null;
+  medications_text?: string;
+  instructions_text?: string;
+  recipe_text?: string;
+  issue_date?: string;
+}
+
+export type CreatePatientRecipeInput = CreatePatientRecipePayload;
+
+export interface RestoreBackupSummary {
+  patients_restored: number;
+  appointments_restored: number;
+  recipe_templates_restored: number;
+  patient_recipes_restored: number;
+  patient_files_restored: number;
+  doctor_guides_restored: number;
+}
+
+export interface RestoreBackupResponseDTO {
+  token: string;
+  doctor: DoctorPublicDTO;
+  summary: RestoreBackupSummary;
 }

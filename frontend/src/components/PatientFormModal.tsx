@@ -304,15 +304,20 @@ export function PatientFormModal({
             </div>
 
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                Resumen clínico / antecedentes
-              </label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  Resumen clínico / diagnóstico y antecedentes
+                </label>
+                <span className="text-[11px] text-slate-500 tabular-nums">
+                  {form.clinical_summary.length} / 10,000
+                </span>
+              </div>
               <textarea
-                rows={3}
-                maxLength={4000}
+                rows={4}
+                maxLength={10000}
                 value={form.clinical_summary}
                 onChange={(e) => setField('clinical_summary', e.target.value)}
-                placeholder="Antecedentes relevantes, padecimientos crónicos, medicación habitual..."
+                placeholder="Antecedentes relevantes, diagnóstico, padecimientos crónicos, medicación habitual..."
                 className="w-full resize-y rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-100"
               />
             </div>

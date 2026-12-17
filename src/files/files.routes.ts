@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { authenticateDoctor } from '../auth/auth.middleware';
@@ -22,8 +24,32 @@ import {
   streamPatientZip,
 } from './files.service';
 
+function cleanupTempFile(filePath: string | undefined): void {
+  if (filePath && fs.existsSync(filePath)) {
+    fs.rmSync(filePath, { force: true });
+  }
+}
+
 const uploadSingleMiddleware = multer({
-  storage: multer.memoryStorage(),
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      try {
+        const tmpDir = getConfig().tmpDir;
+        fs.mkdirSync(tmpDir, { recursive: true });
+        cb(null, tmpDir);
+      } catch (err) {
+        cb(err as Error, '');
+      }
+    },
+    filename: (_req, file, cb) => {
+      const ext = path
+        .extname(file.originalname || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9.]/g, '')
+        .slice(0, 16);
+      cb(null, `${crypto.randomUUID()}${ext}`);
+    },
+  }),
   limits: {
     fileSize: MAX_FILE_SIZE_BYTES,
     files: 1,
@@ -37,10 +63,12 @@ function handleSingleFileUpload(req: Request, res: Response, next: NextFunction)
       return;
     }
 
+    cleanupTempFile(req.file?.path);
+
     if (err instanceof multer.MulterError) {
       if (err.code === 'LIMIT_FILE_SIZE') {
         res.status(413).json({
-          error: 'El archivo excede el tamaño máximo permitido de 25 MB.',
+          error: 'El archivo excede el tamaño máximo permitido de 200 MB.',
           code: 'FILE_TOO_LARGE',
         });
         return;
@@ -134,20 +162,20 @@ patientFilesRouter.post(
   '/:patientId/files',
   handleSingleFileUpload,
   (req: Request, res: Response) => {
-    const patientId = parsePositiveInt(req.params.patientId);
-    if (patientId === null) {
-      res.status(400).json({ error: 'El identificador de paciente no es válido.' });
-      return;
-    }
-
-    if (!req.file) {
-      res.status(400).json({ error: 'Debe adjuntar un archivo en el campo "file".' });
-      return;
-    }
-
-    const rawFileDate = typeof req.body?.file_date === 'string' ? req.body.file_date : undefined;
-
     try {
+      const patientId = parsePositiveInt(req.params.patientId);
+      if (patientId === null) {
+        res.status(400).json({ error: 'El identificador de paciente no es válido.' });
+        return;
+      }
+
+      if (!req.file) {
+        res.status(400).json({ error: 'Debe adjuntar un archivo en el campo "file".' });
+        return;
+      }
+
+      const rawFileDate = typeof req.body?.file_date === 'string' ? req.body.file_date : undefined;
+
       const file = savePatientFile(
         getDatabase(),
         getConfig().storageDir,
@@ -159,6 +187,8 @@ patientFilesRouter.post(
       res.status(201).json({ file });
     } catch (err) {
       handleRouteError(res, err);
+    } finally {
+      cleanupTempFile(req.file?.path);
     }
   }
 );
@@ -241,16 +271,16 @@ guidesRouter.get('/', (req: Request, res: Response) => {
 });
 
 guidesRouter.post('/', handleSingleFileUpload, (req: Request, res: Response) => {
-  if (!req.file) {
-    res.status(400).json({ error: 'Debe adjuntar un archivo en el campo "file".' });
-    return;
-  }
-
-  const title = typeof req.body?.title === 'string' ? req.body.title : undefined;
-  const category = typeof req.body?.category === 'string' ? req.body.category : undefined;
-  const fileDate = typeof req.body?.file_date === 'string' ? req.body.file_date : undefined;
-
   try {
+    if (!req.file) {
+      res.status(400).json({ error: 'Debe adjuntar un archivo en el campo "file".' });
+      return;
+    }
+
+    const title = typeof req.body?.title === 'string' ? req.body.title : undefined;
+    const category = typeof req.body?.category === 'string' ? req.body.category : undefined;
+    const fileDate = typeof req.body?.file_date === 'string' ? req.body.file_date : undefined;
+
     const guide = saveDoctorGuide(getDatabase(), getConfig().storageDir, req.doctor!.id, req.file, {
       title,
       category,
@@ -259,6 +289,8 @@ guidesRouter.post('/', handleSingleFileUpload, (req: Request, res: Response) => 
     res.status(201).json({ guide });
   } catch (err) {
     handleRouteError(res, err);
+  } finally {
+    cleanupTempFile(req.file?.path);
   }
 });
 

@@ -2,7 +2,7 @@
 Type=Application
 Name=LocalDoctors
 Comment=Sistema local de gestión clínica para médicos
-Exec=bash -c 'cd "$(dirname "%k")" && ./iniciar-localdoctors.sh'
+Exec=bash -c 'cd "$(dirname "$1")" && exec ./iniciar-localdoctors.sh' _ %k
 Icon=localdoctors
 Terminal=false
 Categories=Office;MedicalSoftware;

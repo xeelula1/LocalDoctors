@@ -49,7 +49,12 @@ export const createAppointmentSchema = z.object({
   date_time: isoDateTimeSchema,
   duration_minutes: z.number().int().min(5).max(480).default(30),
   reason: z.string().trim().min(2).max(300),
-  notes: z.string().trim().max(8000).nullable().optional(),
+  notes: z
+    .string()
+    .trim()
+    .max(10_000, 'Las notas no pueden exceder 10000 caracteres.')
+    .nullable()
+    .optional(),
   status: z.enum(['scheduled', 'confirmed']).default('scheduled'),
 });
 
@@ -58,7 +63,12 @@ export const updateAppointmentSchema = z.object({
   duration_minutes: z.number().int().min(5).max(480).optional(),
   status: appointmentStatusEnum.optional(),
   reason: z.string().trim().min(2).max(300).optional(),
-  notes: z.string().trim().max(8000).nullable().optional(),
+  notes: z
+    .string()
+    .trim()
+    .max(10_000, 'Las notas no pueden exceder 10000 caracteres.')
+    .nullable()
+    .optional(),
 });
 
 export type AppointmentStatus = z.infer<typeof appointmentStatusEnum>;

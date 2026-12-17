@@ -201,20 +201,37 @@ export async function registerDoctor(
 
   const passwordHash = await bcrypt.hash(input.password, BCRYPT_SALT_ROUNDS);
 
-  const insertResult = db
-    .prepare(
-      `INSERT INTO users (email, username, password_hash, role, name, first_name, last_name, role_title)
-       VALUES (?, ?, ?, 'doctor', ?, ?, ?, ?)`
-    )
-    .run(
-      normalizedEmail,
-      trimmedUsername,
-      passwordHash,
-      fullName,
-      firstName,
-      lastName,
-      roleTitle
-    );
+  let insertResult: ReturnType<ReturnType<DatabaseSync['prepare']>['run']>;
+  try {
+    insertResult = db
+      .prepare(
+        `INSERT INTO users (email, username, password_hash, role, name, first_name, last_name, role_title)
+         VALUES (?, ?, ?, 'doctor', ?, ?, ?, ?)`
+      )
+      .run(
+        normalizedEmail,
+        trimmedUsername,
+        passwordHash,
+        fullName,
+        firstName,
+        lastName,
+        roleTitle
+      );
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (
+      message.includes('UNIQUE constraint failed') ||
+      code.includes('SQLITE_CONSTRAINT') ||
+      message.includes('SQLITE_CONSTRAINT')
+    ) {
+      throw new ConflictError('El correo electrónico o usuario ya está registrado.');
+    }
+    throw err;
+  }
 
   const insertedRow = db
     .prepare('SELECT * FROM users WHERE id = ?')

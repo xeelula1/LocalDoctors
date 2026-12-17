@@ -1,10 +1,12 @@
 import { Router, type Request, type Response } from 'express';
 import { authenticateDoctor } from '../auth/auth.middleware';
 import { getDatabase } from '../database/connection';
+import { BadRequestError } from '../files/file-validator';
 import { createPatientSchema, updatePatientSchema } from './patients.schemas';
 import {
   NotFoundError,
   createPatient,
+  generatePatientDiagnosisDownload,
   getPatientDetail,
   listPatientsByDoctor,
   softDeletePatient,
@@ -47,6 +49,48 @@ router.post('/', (req: Request, res: Response) => {
     const patient = createPatient(getDatabase(), req.doctor!.id, parsed.data);
     res.status(201).json({ patient });
   } catch {
+    res.status(500).json({ error: 'Error interno del servidor.' });
+  }
+});
+
+router.get('/:id/diagnosis/download', async (req: Request, res: Response) => {
+  const patientId = parsePatientId(req.params.id);
+  if (patientId === null) {
+    res.status(400).json({ error: 'El identificador de paciente no es válido.' });
+    return;
+  }
+
+  const rawFormat = req.query.format;
+  const format = rawFormat === undefined ? 'pdf' : rawFormat;
+  if (format !== 'pdf' && format !== 'txt') {
+    res.status(400).json({
+      error: 'Formato de descarga inválido. Use "pdf" o "txt".',
+      code: 'INVALID_FORMAT',
+    });
+    return;
+  }
+
+  try {
+    const result = await generatePatientDiagnosisDownload(
+      getDatabase(),
+      req.doctor!.id,
+      patientId,
+      format
+    );
+    res.status(200);
+    res.setHeader('Content-Type', result.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(result.buffer);
+  } catch (error: unknown) {
+    if (error instanceof NotFoundError) {
+      res.status(404).json({ error: error.message });
+      return;
+    }
+    if (error instanceof BadRequestError) {
+      res.status(400).json({ error: error.message, code: error.code });
+      return;
+    }
     res.status(500).json({ error: 'Error interno del servidor.' });
   }
 });

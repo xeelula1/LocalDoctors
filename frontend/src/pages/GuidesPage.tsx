@@ -224,7 +224,7 @@ export function GuidesPage() {
                 Subir guía o archivo personal
               </h2>
               <p className="text-xs text-slate-500">
-                Máximo 25 MB · PDF, Office, texto o imágenes
+                Máximo 200 MB · PDF, Office, texto o imágenes
               </p>
             </div>
           </div>
@@ -262,7 +262,7 @@ export function GuidesPage() {
                       Seleccionar documento local
                     </span>
                     <span className="mt-0.5 text-[11px] text-slate-500">
-                      Límite 25 MB por archivo
+                      Límite 200 MB por archivo
                     </span>
                   </>
                 )}

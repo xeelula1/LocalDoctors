@@ -277,13 +277,13 @@ export function AppointmentModal({
                     <FileText className="h-4 w-4 text-sky-700" />
                     Notas clínicas del doctor
                   </label>
-                  <span className="text-[11px] text-slate-500">
-                    {notes.length}/8000 caracteres
+                  <span className="text-[11px] text-slate-500 tabular-nums">
+                    {notes.length} / 10,000 caracteres
                   </span>
                 </div>
                 <textarea
                   rows={10}
-                  maxLength={8000}
+                  maxLength={10000}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Indicaciones previas, síntomas referidos, estudios solicitados o plan terapéutico. Podrás editarlas libremente antes y después de completar la consulta."

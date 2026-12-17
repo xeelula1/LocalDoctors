@@ -59,7 +59,7 @@ export const createPatientSchema = z.object({
   phone: optionalTrimmedString(30, 'phone'),
   emergency_contact: optionalTrimmedString(120, 'emergency_contact'),
   emergency_phone: optionalTrimmedString(30, 'emergency_phone'),
-  clinical_summary: optionalTrimmedString(4000, 'clinical_summary'),
+  clinical_summary: optionalTrimmedString(10_000, 'clinical_summary'),
 });
 
 export const updatePatientSchema = createPatientSchema.partial();

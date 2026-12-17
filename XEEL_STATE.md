@@ -1,48 +1,41 @@
 # XEEL_STATE.md — LocalDoctors
 
 ## 1. Estado General
-- **Proyecto:** `localdoctors` (migración de `healthtrack-api` a sistema local para médicos).
-- **Estado actual:** **MOD-07 completado (Proyecto MVP completo)** — Backend (`dist/index.js`), Frontend SPA (`dist/public/`) y Desktop Electron (`dist/electron/{main,preload}.js`) compilando con **0 errores**. `test_mod01`..`test_mod07` pasando **31/31 tests** (`EXIT=0`). Paquete portable ChromeOS generado en `release/LocalDoctors-ChromeOS-portable.zip`; build Electron Windows desempaquetado en `release/win-unpacked/LocalDoctors.exe` (instalador NSIS `.exe` bloqueado por fallo de `7za.exe` `-mx=9` en este entorno).
-- **Pendiente menor:** `.env.example` bloqueado por hook de secretos; generar instalador NSIS `.exe` en máquina local con `npm.cmd run package:win`.
+- **Proyecto:** `localdoctors` v2.1 (paquete `2.0.0`) — app clínica 100% local para doctores (publicada en `https://github.com/xeelula1/LocalDoctors`, rama `main`).
+- **Estado actual:** **v2.1 completa y empaquetada** — `npm.cmd run build` (0 errores: backend + frontend SPA + Electron), `npm.cmd test` (**10/10 suites, 45/45 tests en verde**), `release/LocalDoctors Setup 2.0.0.exe` (NSIS + `Tray`) y `release/LocalDoctors-ChromeOS-portable.zip` actualizados con todos los cambios v2.1.
+- **Pendiente menor:** `.env.example` bloqueado por hook de secretos (mantener actualización manual si se requiere plantilla).
 
 ## 2. Comandos Oficiales
 - **Compilar todo:** `npm.cmd run build` (`build:backend` + `build:frontend` + `build:electron`)
-- **Desarrollo:** `npm.cmd run dev` (`tsx watch src/index.ts`)
-- **Producción:** `npm.cmd start` (`node dist/index.js`)
-- **Empaquetar:** `npm.cmd run package:win` (NSIS x64) | `npm.cmd run package:chromeos` (ZIP Crostini)
-- **Tests MOD-01..07:** `npx.cmd vitest run tests/test_mod01.test.ts tests/test_mod02.test.ts tests/test_mod03.test.ts tests/test_mod04.test.ts tests/test_mod05.test.ts tests/test_mod06.test.ts tests/test_mod07.test.ts`
+- **Tests completos:** `npm.cmd test` (`vitest run` — 10 suites `tests/test_mod01..10.test.ts`, 45 tests)
+- **Desarrollo / Producción:** `npm.cmd run dev` | `npm.cmd start` (`http://127.0.0.1:3001`)
+- **Empaquetar:** `npm.cmd run package:win` (NSIS x64, `"compression": "normal"`) | `npm.cmd run package:chromeos` (ZIP Crostini)
 - **Seed (solo no-producción):** `npm.cmd run db:seed`
 
-## 3. Stack
-- **Runtime / Lenguaje:** Node.js `>=22.13` + TypeScript `^5.3.3`
-- **HTTP / Validación / Archivos / Auth:** Express `^4.18.2`, `cors`, `zod`, `multer`, `yazl`, `jsonwebtoken`, `bcryptjs`
-- **Base de datos:** SQLite vía **`node:sqlite` (`DatabaseSync`)** (`WAL`, `foreign_keys = ON`, `busy_timeout = 5000`)
-- **Testing:** Vitest `^1.2.2` + `supertest` + `@vitest/coverage-v8`
+## 3. Stack y Esquema Vigente
+- **Stack:** Node.js `>=22.10` (`node:sqlite` nativo `DatabaseSync`, `WAL`, `foreign_keys = ON`, `busy_timeout = 5000`), TypeScript, Express, Zod, `bcryptjs`, JWT `HS256`, `multer` (`diskStorage`), `yazl`, `pdf-lib`, `jszip`, React + Vite + Tailwind (`frontend/` -> `dist/public/`), Electron + `electron-builder` (NSIS + `Tray`), Vitest + Supertest.
+- **Tablas SQLite v2.1 (`003_localdoctors_v2_1`):** `schema_migrations`, `users`, `patients` (`clinical_summary` 10k, `deleted_at`), `appointments` (`notes` 10k, `reminder_dismissed`), `recent_sessions`, `patient_files` (`<=200MB`), `doctor_guides` (`<=200MB`), `recipe_templates` (`margins_json`, `is_active`), `patient_recipes` (`template_id`, `issue_date`, `medications_text`, `instructions_text`, `relative_path`), `audit_log`.
+- **Contratos API (37 rutas en `docs/API_CONTRACT.md`):** `/api/health`, `/api/auth/*`, `/api/patients/*` (`/:id/diagnosis/download`, `/:patientId/files*`, `/zip`, `/:patientId/recipes*`), `/api/recipe-templates/*`, `/api/appointments/*`, `/api/reminders/*` (Hoy/Mañana), `/api/guides/*`, `/api/search?q=`, `/api/backup/{export,restore}`, fallback SPA `dist/public/`.
 
-## 4. Esquema y Contratos Vigentes
-- **Tablas SQLite v2 (`002_localdoctors_v2`):** `schema_migrations`, `users` (`username`, `first_name`, `last_name`, `role_title`), `patients` (`user_id` nullable `ON DELETE SET NULL`, `full_name`, `email`, `phone`, `clinical_summary`), `appointments` (`reminder_dismissed`, `updated_at`), `recent_sessions`, `patient_files`, `doctor_guides`, `audit_log`. Tablas `alerts`, `health_metrics`, `notifications` eliminadas.
-- **Config (`src/config.ts`):** `resolveDefaultDataDir()`, `loadOrCreateJwtSecret()` (`.jwt_secret` 64B hex `0o600`), `getConfig()` -> `AppConfig` (`storageDir`, `dbPath`, `legacyDbPath`, `maxFileSizeBytes = 25MB`, `maxRecentSessions = 3`, `reminderWindowHours = 24`).
-- **Database (`src/database/`):** `initDatabase()`, `getDatabase()`, `closeDatabase()`, `runMigrations(db, dbFilePath?) -> MigrationResult`, `seedDatabase(db)`.
-- **Auth (`src/auth/`):** `registerDoctorSchema`, `loginDoctorSchema`, `registerDoctor`/`loginDoctor`/`getRecentSessions`/`removeRecentSession`/`getDoctorById`, `authenticateDoctor` (`req.doctor`), router `/api/auth` (`/register`, `/login`, `/recent-sessions`, `/recent-sessions/:doctorId`, `/me`).
-- **Patients (`src/patients/`):** `createPatientSchema`/`updatePatientSchema`, `listPatientsByDoctor`/`createPatient`/`getPatientDetail`/`updatePatient`/`softDeletePatient` (`PatientListItemDTO`, `PatientDetailDTO`), router `/api/patients` (`GET /?q=`, `POST /`, `GET /:id`, `PATCH /:id`, `DELETE /:id`).
-- **Appointments & Reminders (`src/appointments/`, `src/notifications/`):** `appointmentStatusEnum`/`createAppointmentSchema`/`updateAppointmentSchema`, `listAppointments`/`createAppointment`/`updateAppointment` (`AppointmentDTO`), router `/api/appointments` (`GET /?scope=&patientId=`, `POST /`, `PATCH /:id`); `getUpcoming24hReminders`/`dismissReminder` (`AppointmentReminderDTO`), router `/api/reminders` (`GET /`, `POST /:appointmentId/dismiss`).
-- **Files, Guides & Search (`src/files/`, `src/search/`):** `validateUploadedFile`/`sanitizeFileName`/`resolveUniqueFilePath`/`assertConfinedPath`, `savePatientFile`/`listPatientFiles`/`getPatientFileForDownload`/`deletePatientFile`/`streamPatientZip`/`saveDoctorGuide`/`listDoctorGuides`/`getDoctorGuideForDownload`/`deleteDoctorGuide` (`PatientFileDTO`, `DoctorGuideDTO`), `filesRoutes` (`patientFilesRouter` `/api/patients/:patientId/files*`, `guidesRouter` `/api/guides*`), `searchRoutes` (`GET /api/search?q=`).
-- **App, Server & Middleware (`src/app.ts`, `src/index.ts`, `src/middleware/`):** `createApp(options?: CreateAppOptions)`, `startServer(overrides?) -> StartedServer`, `errorHandler`, `createRateLimiter`/`rateLimiter`/`authRateLimiter`, `createAuditLogger`/`auditLogger` (`req.doctor?.id`). Rutas montadas: `GET /api/health`, `/api/auth`, `/api/patients` (+ `/:patientId/files*`), `/api/appointments`, `/api/reminders`, `/api/guides`, `/api/search`, fallback SPA `dist/public` (404 JSON para `/api/*` desconocidas).
-- **Desktop & Portable (`electron/`, `portable-chromeos/`):** `canLoadNodeSqlite()`, `createMainWindow(port)`, `createSystemTray(win, onQuit)`, single-instance lock, fallback Node `child_process` -> `GET /api/health`, `window.localDoctorsDesktop`, lanzador Crostini (`iniciar-localdoctors.sh`) y empaquetador `yazl` (`package-chromeos.mjs`).
+## 4. Módulos Completados
+- [MOD-01] Configuración, Limpieza y Migración SQLite | `package.json`, `src/config.ts`, `src/database/{connection,migrations,seed}.ts`, `tests/test_mod01.test.ts` | `AppConfig`, `initDatabase`, `runMigrations(002_localdoctors_v2)`, respaldo `.bak.*`
+- [MOD-02] Autenticación Exclusiva de Doctores | `src/auth/{auth.schemas,auth.service,auth.middleware,auth.routes}.ts`, `tests/test_mod02.test.ts` | Registro 6 campos, login usuario/correo, `403` no-doctor, Top 3 `recent_sessions`
+- [MOD-03] Gestión de Pacientes y Buscador | `src/patients/{patients.schemas,patients.service,patients.routes}.ts`, `tests/test_mod03.test.ts` | CRUD aislado por `assigned_doctor_id`, alta sin login de paciente, búsqueda `?q=`
+- [MOD-04] Consultas Pendientes, Notas y Recordatorios | `src/appointments/*`, `src/notifications/reminders.{service,routes}.ts`, `tests/test_mod04.test.ts` | Notas editables antes/después (`completed`), recordatorios + `dismiss`
+- [MOD-05] Expedientes Locales, Guías, ZIP y Buscador | `src/files/{file-validator,files.service,files.routes}.ts`, `src/search/search.routes.ts`, `tests/test_mod05.test.ts` | Cero BLOBs, magic bytes, renombrado duplicados, `.zip` streaming, `GET /api/search`
+- [MOD-06] Ensamblaje Express y SPA Base | `src/{app,index}.ts`, `src/middleware/*`, `frontend/src/*`, `tests/test_mod06.test.ts` | `createApp`/`startServer`, `404` legacy, SPA React+Tailwind en `dist/public/`
+- [MOD-07] Empaquetado Windows NSIS y Portable ChromeOS | `electron/{main,preload}.ts`, `portable-chromeos/*`, `tests/test_mod07.test.ts` | Single-instance + `Tray` + fallback `node:sqlite`, NSIS `.exe` y Crostini `.zip`
+- [MOD-08] Recordatorios Hoy/Mañana, 200MB Streaming y Diagnóstico 10k | `src/database/migrations.ts`, `src/{config,files,patients,appointments,notifications}/*`, `tests/test_mod08.test.ts` | `003_localdoctors_v2_1`, `<=200MB` `diskStorage`, `10k` chars + descarga PDF/TXT, `tzOffsetMinutes`
+- [MOD-09] Récipes `.pdf`/`.docx` 2 Columnas e Historial | `src/recipes/recipes.{schemas,service,routes}.ts`, `tests/test_mod09.test.ts` | Sin médico en récipe; 2 columnas (izq. Medicamentos, der. Indicaciones), `issue_date`
+- [MOD-10] Copia de Seguridad Portátil y Restauración | `src/backup/backup.{service,routes}.ts`, `tests/test_mod10.test.ts` | `GET /api/backup/export` (`yazl`), `POST /api/backup/restore` (`jszip`, `bcrypt`, anti Zip-Slip + JWT)
+- [SPA v2.1] Interfaz Récipes 2 Columnas, Backup y Alertas | `frontend/src/pages/{RecipeTemplatesPage,PatientsPage,AuthPage}.tsx`, `frontend/src/components/{RecipeIssueModal,BackupModal}.tsx` | Modal 2 cuadros, historial agrupado por fecha, toast recordatorios, modal "Carga tu copia de seguridad"
+- [MAX-TAC Hardening] Parches de seguridad aplicados | `src/{app,auth,backup,recipes,middleware}/*`, `electron/main.ts`, `portable-chromeos/*`, `.gitignore` | Magic bytes en restore, anti-XXE/Zip-Bomb DOCX, CSP/headers, Electron nav lock, Log Injection + audit `finish`
 
-## 5. Módulos Completados
-- [MOD-01] Configuración, Limpieza y Migración SQLite | package.json, tsconfig.json, src/config.ts, src/database/{connection,migrations,seed}.ts, tests/test_mod01.test.ts | AppConfig, initDatabase/getDatabase/closeDatabase, runMigrations(002_localdoctors_v2), seedDatabase
-- [MOD-02] Autenticación Exclusiva de Doctores | src/auth/{auth.schemas,auth.service,auth.middleware,auth.routes}.ts, tests/test_mod02.test.ts | registerDoctor/loginDoctor(403 non-doctor)/getRecentSessions(Top3)/authenticateDoctor, /api/auth/*
-- [MOD-03] Gestión de Pacientes y Buscador | src/patients/{patients.schemas,patients.service,patients.routes}.ts, tests/test_mod03.test.ts | listPatientsByDoctor(?q=)/createPatient(user_id=NULL)/getPatientDetail/updatePatient/softDeletePatient, /api/patients/*
-- [MOD-04] Consultas Pendientes, Notas y Recordatorios 24h | src/appointments/{appointments.schemas,appointments.service,appointments.routes}.ts, src/notifications/reminders.{service,routes}.ts, tests/test_mod04.test.ts | listAppointments/createAppointment/updateAppointment(completed notes), getUpcoming24hReminders(0..24h)/dismissReminder, /api/appointments/*, /api/reminders/*
-- [MOD-05] Expedientes Locales, Guías, ZIP y Buscador | src/files/{file-validator,files.service,files.routes}.ts, src/search/search.routes.ts, tests/test_mod05.test.ts | validateUploadedFile(<=25MB,magic), save/list/download/delete/streamPatientZip, doctor_guides, GET /api/search?q=
-- [MOD-06 (Backend)] Ensamblaje Express y Middleware v2 | src/{app,index}.ts, src/middleware/{error-handler,rate-limiter,audit-logger}.ts, tests/test_mod06.test.ts | createApp(options?), startServer(overrides?), GET /api/health, 404 legacy, SPA dist/public fallback
-- [MOD-06 (Frontend SPA)] Interfaz Clínica React + Vite | frontend/src/{App,api/client,components/*}, dist/public/ | SPA compilada en dist/public/, auth/pacientes/consultas/expedientes/guías/buscador/recordatorios 24h
-- [MOD-07] Empaquetado Electron Windows y Portable ChromeOS | electron/{main,preload}.ts, electron/assets/*, portable-chromeos/*, package.json, tests/test_mod07.test.ts | Single-instance + Tray + fallback node:sqlite, NSIS config, LocalDoctors-ChromeOS-portable.zip
+## 5. Aprendizajes Técnicos Críticos
+- **`node:sqlite` + `bcryptjs` + `pdf-lib` + `jszip` pure-JS:** Cero binarios C++ nativos; evita bloqueos WDAC/ABI en Windows con Node `v26.13.1`.
+- **Récipes horizontales 2 columnas (`width > height`):** Todo en `HelveticaBold` sin texto de médico ni etiquetas `PACIENTE:`/`FECHA:`; `patientY` alineado a `-6 pt` (`+66`/`+76 pt` X) y `dateY` a `-31 pt`, con Medicamentos (izq.) e Indicaciones (der.) bajo la línea divisoria.
+- **Subidas hasta 200 MB:** `multer.diskStorage` en `tmpDir` + validación de primeros 16 bytes en disco + limpieza `finally` evita picos de RAM.
+- **Compresión NSIS en Windows:** `"compression": "normal"` en `package.json` evita fallos de memoria de `7za.exe`; requiere acceso a `AppData\Local\electron-builder\Cache` fuera del sandbox.
 
-## 6. Dependencias (package.json raíz)
-- **Producción:** `bcryptjs`, `cors`, `express`, `jsonwebtoken`, `multer`, `yazl`, `zod`
-- **Desarrollo:** `electron`, `electron-builder`, `typescript`, `tsx`, `vitest`, `@vitest/coverage-v8`, `supertest`, `@types/*` (`@types/node@^22.10.0`)
-
-## 7. Siguiente Paso
-1. Ejecutar `npm.cmd run package:win` en entorno sin restricción de memoria/7za para emitir `release/LocalDoctors Setup 2.0.0.exe`.
+## 6. Siguiente Paso
+1. Ejecutar `/alfred` para subir los cambios v2.1 al repositorio `xeelula1/LocalDoctors` o `/MAX-TAC express` para auditoría final de ciberseguridad.

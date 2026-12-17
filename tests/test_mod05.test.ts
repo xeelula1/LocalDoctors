@@ -12,7 +12,7 @@ import {
   MAX_FILE_SIZE_BYTES,
   PayloadTooLargeError,
   assertConfinedPath,
-  validateUploadedFile,
+  validateUploadedFileOnDisk,
 } from '../src/files/file-validator';
 import filesRoutes from '../src/files/files.routes';
 import patientsRoutes from '../src/patients/patients.routes';
@@ -270,7 +270,7 @@ describe('MOD-05: Expedientes Locales, Guías Personales, ZIP y Buscador Global'
     expect(fs.existsSync(diskPath2)).toBe(false);
   });
 
-  it('rechaza archivos vacíos (400), extensiones/magic bytes inválidos (400) y tamaño > 25 MB (413)', async () => {
+  it('rechaza archivos vacíos (400), extensiones/magic bytes inválidos (400) y tamaño > 200 MB (413)', async () => {
     const app = createTestApp();
     const doc = await registerTestDoctor(app, {
       first_name: 'Mateo',
@@ -320,23 +320,18 @@ describe('MOD-05: Expedientes Locales, Guías Personales, ZIP y Buscador Global'
       });
     expect(spoofedRes.status).toBe(400);
 
-    // 4. Tamaño > 25 MB -> 413 vía HTTP (Multer LIMIT_FILE_SIZE) y vía validador directo
-    const overLimit = Buffer.concat([
-      Buffer.from('%PDF-1.4\n'),
-      Buffer.alloc(MAX_FILE_SIZE_BYTES + 1 - 9, 0x41),
-    ]);
-    const oversizedRes = await request(app)
-      .post(`/api/patients/${patientId}/files`)
-      .set('Authorization', `Bearer ${doc.token}`)
-      .attach('file', overLimit, {
-        filename: 'pesado.pdf',
-        contentType: 'application/pdf',
-      });
-    expect(oversizedRes.status).toBe(413);
-
-    expect(() => validateUploadedFile('pesado.pdf', overLimit, 'application/pdf')).toThrow(
-      PayloadTooLargeError
-    );
+    // 4. Tamaño > 200 MB -> 413 vía validador en disco con archivo sparse (cero RAM de 200 MB)
+    const sparsePath = path.join(dataDir, 'oversized-sparse.pdf');
+    fs.writeFileSync(sparsePath, '%PDF-1.4\n', 'utf8');
+    fs.truncateSync(sparsePath, MAX_FILE_SIZE_BYTES + 1);
+    expect(() =>
+      validateUploadedFileOnDisk(
+        sparsePath,
+        'pesado.pdf',
+        MAX_FILE_SIZE_BYTES + 1,
+        'application/pdf'
+      )
+    ).toThrow(PayloadTooLargeError);
 
     // 5. Prevención de path traversal
     expect(() => assertConfinedPath(dataDir, path.join(dataDir, '..', 'escape.pdf'))).toThrow();

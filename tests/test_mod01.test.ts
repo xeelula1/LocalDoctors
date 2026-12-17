@@ -313,7 +313,8 @@ describe('MOD-01: Config, limpieza heredada y migración no destructiva SQLite',
     const cfg = getConfig({ port: 0, dataDir: tempDir });
     expect(cfg.port).toBe(0);
     expect(cfg.storageDir).toBe(path.join(tempDir, 'storage'));
-    expect(cfg.maxFileSizeBytes).toBe(25 * 1024 * 1024);
+    expect(cfg.tmpDir).toBe(path.join(tempDir, 'tmp'));
+    expect(cfg.maxFileSizeBytes).toBe(200 * 1024 * 1024);
     expect(cfg.maxRecentSessions).toBe(3);
     expect(cfg.reminderWindowHours).toBe(24);
   });

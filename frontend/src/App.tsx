@@ -15,6 +15,7 @@ import type {
   PatientListItemDTO,
 } from './types/api';
 import { AppointmentModal } from './components/AppointmentModal';
+import { BackupModal, formatRestoreSummaryText } from './components/BackupModal';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { PatientFormModal } from './components/PatientFormModal';
 import { Sidebar, type ActiveTab } from './components/Sidebar';
@@ -25,15 +26,17 @@ import { AppointmentsPage } from './pages/AppointmentsPage';
 import { AuthPage } from './pages/AuthPage';
 import { GuidesPage } from './pages/GuidesPage';
 import { PatientsPage } from './pages/PatientsPage';
+import { RecipeTemplatesPage } from './pages/RecipeTemplatesPage';
 
 const TAB_TITLES: Record<ActiveTab, string> = {
   patients: 'Pacientes y Expedientes',
   appointments: 'Consultas Pendientes',
   guides: 'Archivos y Guías Personales',
+  'recipe-templates': 'Formato de Récipes',
 };
 
 function LocalDoctorsShell() {
-  const { showInfo, showError, showSuccess } = useToast();
+  const { showInfo, showError, showSuccess, showWarning } = useToast();
 
   // Estado de autenticación
   const [doctor, setDoctor] = useState<DoctorPublicDTO | null>(null);
@@ -56,8 +59,9 @@ function LocalDoctorsShell() {
   const [appointmentDefaultPatientId, setAppointmentDefaultPatientId] = useState<number | null>(
     null,
   );
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
 
-  // Recordatorios 24h
+  // Recordatorios Hoy / Mañana
   const [reminders, setReminders] = useState<AppointmentReminderDTO[]>([]);
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [remindersLoading, setRemindersLoading] = useState(false);
@@ -65,6 +69,7 @@ function LocalDoctorsShell() {
   const [dismissingReminderId, setDismissingReminderId] = useState<number | null>(null);
 
   const patientSearchInputRef = useRef<HTMLInputElement>(null);
+  const notifiedReminderIdsRef = useRef<Set<number>>(new Set());
 
   const resetAllSessionState = useCallback(() => {
     setAuthToken(null);
@@ -78,9 +83,11 @@ function LocalDoctorsShell() {
     setEditingPatient(null);
     setAppointmentModalOpen(false);
     setAppointmentDefaultPatientId(null);
+    setBackupModalOpen(false);
     setReminders([]);
     setRemindersOpen(false);
     setRemindersError(null);
+    notifiedReminderIdsRef.current.clear();
     setRefreshSignal(0);
   }, []);
 
@@ -131,14 +138,36 @@ function LocalDoctorsShell() {
     try {
       const list = await listReminders();
       setReminders(list);
+
+      if (list.length > 0) {
+        const newReminders = list.filter(
+          (rem) => !notifiedReminderIdsRef.current.has(rem.appointment_id),
+        );
+        if (newReminders.length > 0) {
+          for (const rem of newReminders) {
+            notifiedReminderIdsRef.current.add(rem.appointment_id);
+          }
+          const first = newReminders[0];
+          const hasToday = newReminders.some((rem) => rem.day_label === 'Hoy');
+          const notify = hasToday ? showWarning : showInfo;
+          if (newReminders.length === 1) {
+            notify(`Recordatorio · ${first.day_label}`, first.message);
+          } else {
+            notify(
+              `${newReminders.length} citas próximas (Hoy / Mañana)`,
+              `${first.day_label}: ${first.patient_name} en ${first.hours_remaining} h`,
+            );
+          }
+        }
+      }
     } catch (err) {
       setRemindersError(extractErrorMessage(err, 'No se pudieron cargar los recordatorios.'));
     } finally {
       setRemindersLoading(false);
     }
-  }, [doctor]);
+  }, [doctor, showInfo, showWarning]);
 
-  // Recordatorios 24h al iniciar sesión y polling cada 60 segundos
+  // Recordatorios Hoy/Mañana al iniciar sesión y polling cada 60 segundos
   useEffect(() => {
     if (!doctor) return;
     void fetchReminders();
@@ -147,6 +176,12 @@ function LocalDoctorsShell() {
     }, 60_000);
     return () => window.clearInterval(intervalId);
   }, [doctor, fetchReminders]);
+
+  // Refrescar recordatorios inmediatamente cuando cambie refreshSignal (al crear o actualizar citas)
+  useEffect(() => {
+    if (!doctor || refreshSignal === 0) return;
+    void fetchReminders();
+  }, [doctor, refreshSignal, fetchReminders]);
 
   const handleDismissReminder = async (appointmentId: number) => {
     setDismissingReminderId(appointmentId);
@@ -264,6 +299,7 @@ function LocalDoctorsShell() {
         onNewAppointment={() =>
           openNewAppointmentModal(activeTab === 'patients' ? selectedPatientId : null)
         }
+        onOpenBackupModal={() => setBackupModalOpen(true)}
         onLogout={handleLogout}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -304,6 +340,7 @@ function LocalDoctorsShell() {
               onOpenNewAppointmentForPatient={(patientId) =>
                 openNewAppointmentModal(patientId)
               }
+              onAppointmentUpdated={() => setRefreshSignal((s) => s + 1)}
               refreshSignal={refreshSignal}
             />
           )}
@@ -317,11 +354,14 @@ function LocalDoctorsShell() {
                 setSelectedPatientId(patientId);
                 setActiveTab('patients');
               }}
+              onAppointmentUpdated={() => setRefreshSignal((s) => s + 1)}
               refreshSignal={refreshSignal}
             />
           )}
 
           {activeTab === 'guides' && <GuidesPage />}
+
+          {activeTab === 'recipe-templates' && <RecipeTemplatesPage />}
         </main>
       </div>
 
@@ -360,11 +400,23 @@ function LocalDoctorsShell() {
         onCreated={(created) => {
           setSelectedAppointmentId(created.id);
           setRefreshSignal((s) => s + 1);
-          void fetchReminders();
         }}
         onRequestNewPatient={() => {
           setActiveTab('patients');
           openNewPatientModal();
+        }}
+      />
+
+      <BackupModal
+        open={backupModalOpen}
+        mode="full"
+        onClose={() => setBackupModalOpen(false)}
+        onRestored={(res) => {
+          setAuthToken(res.token);
+          setDoctor(res.doctor);
+          notifiedReminderIdsRef.current.clear();
+          setRefreshSignal((s) => s + 1);
+          showSuccess('Copia de seguridad restaurada', formatRestoreSummaryText(res));
         }}
       />
     </div>

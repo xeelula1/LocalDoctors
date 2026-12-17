@@ -6,6 +6,10 @@ export interface AppError extends Error {
   type?: string;
 }
 
+function sanitizeLogValue(value: string): string {
+  return value.replace(/[\r\n\t\x00-\x1f\x7f]/g, ' ');
+}
+
 /**
  * Global Express error handler that sanitizes internal failures and formats JSON errors.
  */
@@ -28,8 +32,10 @@ export function errorHandler(
   const statusCode = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500;
 
   if (statusCode >= 500) {
-    const codeLabel = err.code ? ` (${err.code})` : '';
-    console.error(`[ErrorHandler] ${req.method} ${req.path} -> ${statusCode}${codeLabel}`);
+    const codeLabel = err.code ? ` (${sanitizeLogValue(String(err.code))})` : '';
+    console.error(
+      `[ErrorHandler] ${sanitizeLogValue(req.method)} ${sanitizeLogValue(req.path)} -> ${statusCode}${codeLabel}`
+    );
     res.status(statusCode).json({ error: 'Error interno del servidor.' });
     return;
   }

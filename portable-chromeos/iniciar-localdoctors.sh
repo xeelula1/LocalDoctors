@@ -3,7 +3,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT="${PORT:-3001}"
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+  echo "Error: PORT inválido ($PORT). Debe ser un entero entre 1 y 65535." >&2
+  exit 1
+fi
 HOST="127.0.0.1"
+umask 077
 LOCALDOCTORS_DATA_DIR="${LOCALDOCTORS_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/LocalDoctors}"
 PID_FILE="$LOCALDOCTORS_DATA_DIR/localdoctors.pid"
 LOG_FILE="$LOCALDOCTORS_DATA_DIR/localdoctors.log"
@@ -30,13 +35,15 @@ if [ ! -f "$ENTRY_JS" ]; then
 fi
 
 mkdir -p "$LOCALDOCTORS_DATA_DIR"
+chmod 700 "$LOCALDOCTORS_DATA_DIR"
 
 check_health() {
+  local health_url="http://$HOST:$PORT/api/health"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsS "http://$HOST:$PORT/api/health" >/dev/null 2>&1
+    curl -fsS "$health_url" >/dev/null 2>&1
     return $?
   fi
-  node -e "fetch('http://$HOST:$PORT/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1
+  node -e "fetch(process.argv[1]).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" "$health_url" >/dev/null 2>&1
 }
 
 if [ -f "$PID_FILE" ]; then

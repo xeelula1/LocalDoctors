@@ -22,6 +22,7 @@ import {
   localDatetimeInputToIsoZ,
   toLocalDatetimeInputValue,
 } from '../utils/format';
+import { RecipeIssueModal } from '../components/RecipeIssueModal';
 import {
   EmptyState,
   ErrorBanner,
@@ -35,6 +36,7 @@ interface AppointmentsPageProps {
   onSelectAppointmentId: (id: number | null) => void;
   onOpenNewAppointment: () => void;
   onOpenPatientRecord: (patientId: number) => void;
+  onAppointmentUpdated?: () => void;
   refreshSignal: number;
 }
 
@@ -49,6 +51,7 @@ export function AppointmentsPage({
   onSelectAppointmentId,
   onOpenNewAppointment,
   onOpenPatientRecord,
+  onAppointmentUpdated,
   refreshSignal,
 }: AppointmentsPageProps) {
   const { showSuccess, showError } = useToast();
@@ -66,6 +69,14 @@ export function AppointmentsPage({
   const [editReason, setEditReason] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Modal automático de récipe al completar consulta
+  const [recipeModalTarget, setRecipeModalTarget] = useState<{
+    patientId: number;
+    patientName: string;
+    appointmentId: number;
+    suggestedText: string | null;
+  } | null>(null);
 
   const loadList = useCallback(
     async (currentScope: AppointmentScope, signal?: AbortSignal) => {
@@ -152,6 +163,7 @@ export function AppointmentsPage({
       return;
     }
 
+    const previousStatus = selectedAppointment.status;
     setSaving(true);
     try {
       const updated = await updateAppointment(selectedAppointment.id, {
@@ -163,7 +175,17 @@ export function AppointmentsPage({
       });
 
       showSuccess('Consulta actualizada', `${updated.patient_name} · ${getAppointmentStatusMeta(updated.status).label}`);
+      onAppointmentUpdated?.();
       await loadList(scope);
+
+      if (previousStatus !== 'completed' && updated.status === 'completed') {
+        setRecipeModalTarget({
+          patientId: updated.patient_id,
+          patientName: updated.patient_name,
+          appointmentId: updated.id,
+          suggestedText: updated.notes,
+        });
+      }
     } catch (err) {
       showError('No se pudo guardar la consulta', extractErrorMessage(err));
     } finally {
@@ -173,9 +195,10 @@ export function AppointmentsPage({
 
   const handleMarkCompletedQuick = async () => {
     if (!selectedAppointment) return;
+    const previousStatus = selectedAppointment.status;
     setSaving(true);
     try {
-      await updateAppointment(selectedAppointment.id, {
+      const updated = await updateAppointment(selectedAppointment.id, {
         status: 'completed',
         notes: editNotes.trim() ? editNotes : null,
       });
@@ -184,7 +207,17 @@ export function AppointmentsPage({
         'Consulta marcada como completada',
         'Puedes seguir editando las notas médicas en el historial cuando lo necesites.',
       );
+      onAppointmentUpdated?.();
       await loadList(scope);
+
+      if (previousStatus !== 'completed' && updated.status === 'completed') {
+        setRecipeModalTarget({
+          patientId: updated.patient_id,
+          patientName: updated.patient_name,
+          appointmentId: updated.id,
+          suggestedText: updated.notes,
+        });
+      }
     } catch (err) {
       showError('No se pudo completar la consulta', extractErrorMessage(err));
     } finally {
@@ -445,13 +478,13 @@ export function AppointmentsPage({
                     <FileText className="h-4 w-4 text-sky-700" />
                     Notas médicas del doctor
                   </label>
-                  <span className="text-[11px] text-slate-500">
-                    Editable antes, durante y después de completar · {editNotes.length}/8000
+                  <span className="text-[11px] text-slate-500 tabular-nums">
+                    Editable antes, durante y después de completar · {editNotes.length} / 10,000
                   </span>
                 </div>
                 <textarea
                   rows={10}
-                  maxLength={8000}
+                  maxLength={10000}
                   value={editNotes}
                   onChange={(e) => setEditNotes(e.target.value)}
                   placeholder="Escribe evolución, exploración física, diagnóstico, tratamiento e indicaciones de seguimiento..."
@@ -478,6 +511,15 @@ export function AppointmentsPage({
           )}
         </section>
       </div>
+      <RecipeIssueModal
+        open={recipeModalTarget !== null}
+        patientId={recipeModalTarget?.patientId ?? null}
+        patientName={recipeModalTarget?.patientName ?? ''}
+        appointmentId={recipeModalTarget?.appointmentId ?? null}
+        suggestedText={recipeModalTarget?.suggestedText ?? null}
+        onClose={() => setRecipeModalTarget(null)}
+        onIssued={() => onAppointmentUpdated?.()}
+      />
     </div>
   );
 }

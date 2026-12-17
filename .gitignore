@@ -7,5 +7,14 @@ dist/
 .jwt_secret
 .env
 .env.local
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
 coverage/
 release/
+storage/
+tmp/
+*.sqlite
+*.sqlite3

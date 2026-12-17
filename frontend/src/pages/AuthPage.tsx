@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
+  HardDriveUpload,
   Lock,
   ShieldCheck,
   Stethoscope,
@@ -17,8 +18,13 @@ import {
   loginDoctor,
   registerDoctor,
 } from '../api';
-import type { AuthResponseDTO, RecentSessionDTO } from '../types/api';
+import type {
+  AuthResponseDTO,
+  RecentSessionDTO,
+  RestoreBackupResponseDTO,
+} from '../types/api';
 import { formatDateTime, getInitials } from '../utils/format';
+import { BackupModal, formatRestoreSummaryText } from '../components/BackupModal';
 import { extractErrorMessage } from '../components/StateViews';
 import { useToast } from '../components/ToastProvider';
 
@@ -55,6 +61,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[] | undefined>>({});
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -537,8 +544,38 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
               </button>
             </form>
           )}
+
+          {/* Acceso destacado a restauración de copia de seguridad portátil */}
+          <div className="mt-6 border-t border-slate-200 pt-5">
+            <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3.5">
+              <p className="text-xs font-semibold text-teal-950">
+                ¿Traes tu consultorio desde otro equipo?
+              </p>
+              <p className="mt-0.5 text-[11px] text-teal-800">
+                Restaura tu cuenta, pacientes, expedientes y récipes desde un respaldo .zip.
+              </p>
+              <button
+                type="button"
+                onClick={() => setBackupModalOpen(true)}
+                className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl border border-teal-600 bg-white px-4 py-2 text-xs font-bold text-teal-800 shadow-sm transition hover:bg-teal-600 hover:text-white sm:text-sm"
+              >
+                <HardDriveUpload className="h-4 w-4" />
+                Carga tu copia de seguridad
+              </button>
+            </div>
+          </div>
         </div>
       </div>
+
+      <BackupModal
+        open={backupModalOpen}
+        mode="restore-only"
+        onClose={() => setBackupModalOpen(false)}
+        onRestored={(res: RestoreBackupResponseDTO) => {
+          showSuccess('Copia de seguridad restaurada', formatRestoreSummaryText(res));
+          onAuthenticated({ token: res.token, doctor: res.doctor });
+        }}
+      />
     </div>
   );
 }

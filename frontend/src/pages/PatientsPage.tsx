@@ -21,6 +21,8 @@ import {
   FolderOpen,
   Phone,
   Plus,
+  Printer,
+  ScrollText,
   Search,
   Trash2,
   Upload,
@@ -31,9 +33,12 @@ import {
   ApiError,
   deletePatient,
   deletePatientFile,
+  downloadPatientDiagnosis,
   downloadPatientFile,
+  downloadPatientRecipe,
   exportPatientFilesZip,
   getPatientDetail,
+  listPatientRecipes,
   listPatients,
   updateAppointment,
   uploadPatientFile,
@@ -43,6 +48,7 @@ import type {
   PatientDetailAppointmentDTO,
   PatientDetailDTO,
   PatientListItemDTO,
+  PatientRecipeDTO,
 } from '../types/api';
 import {
   ALLOWED_ACCEPT_ATTR,
@@ -59,6 +65,10 @@ import {
 } from '../utils/format';
 import { ConfirmModal } from '../components/ConfirmModal';
 import {
+  printPatientRecipeInHiddenIframe,
+  RecipeIssueModal,
+} from '../components/RecipeIssueModal';
+import {
   DetailSkeleton,
   EmptyState,
   ErrorBanner,
@@ -74,6 +84,7 @@ interface PatientsPageProps {
   onOpenNewPatientModal: () => void;
   onOpenEditPatientModal: (patient: PatientListItemDTO) => void;
   onOpenNewAppointmentForPatient: (patientId: number) => void;
+  onAppointmentUpdated?: () => void;
   refreshSignal: number;
 }
 
@@ -88,6 +99,52 @@ function FileIcon({ extension }: { extension: string }) {
   return <FileText className="h-5 w-5 text-sky-700" />;
 }
 
+const RECIPE_GROUP_DATE_FORMATTER = new Intl.DateTimeFormat('es-ES', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+function getRecipeIssueDate(recipe: PatientRecipeDTO): string {
+  const candidate = recipe.issue_date?.trim();
+  if (candidate && /^\d{4}-\d{2}-\d{2}$/.test(candidate)) {
+    return candidate;
+  }
+  return recipe.created_at.slice(0, 10);
+}
+
+function formatRecipeGroupHeading(isoDate: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+    const [year, month, day] = isoDate.split('-').map(Number);
+    return `Emitido el ${RECIPE_GROUP_DATE_FORMATTER.format(new Date(year, month - 1, day))}`;
+  }
+  return `Emitido el ${formatDate(isoDate)}`;
+}
+
+function groupRecipesByIssueDate(
+  items: PatientRecipeDTO[],
+): Array<{ date: string; recipes: PatientRecipeDTO[] }> {
+  const groups = new Map<string, PatientRecipeDTO[]>();
+  for (const recipe of items) {
+    const dateKey = getRecipeIssueDate(recipe);
+    const list = groups.get(dateKey);
+    if (list) {
+      list.push(recipe);
+    } else {
+      groups.set(dateKey, [recipe]);
+    }
+  }
+  return Array.from(groups.entries())
+    .sort(([dateA], [dateB]) => dateB.localeCompare(dateA))
+    .map(([date, groupItems]) => ({
+      date,
+      recipes: [...groupItems].sort((a, b) => {
+        const createdDiff = b.created_at.localeCompare(a.created_at);
+        return createdDiff !== 0 ? createdDiff : b.id - a.id;
+      }),
+    }));
+}
+
 export function PatientsPage({
   selectedPatientId,
   onSelectPatientId,
@@ -95,9 +152,10 @@ export function PatientsPage({
   onOpenNewPatientModal,
   onOpenEditPatientModal,
   onOpenNewAppointmentForPatient,
+  onAppointmentUpdated,
   refreshSignal,
 }: PatientsPageProps) {
-  const { showSuccess, showError, showWarning } = useToast();
+  const { showSuccess, showError, showWarning, showInfo } = useToast();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [patients, setPatients] = useState<PatientListItemDTO[]>([]);
@@ -129,6 +187,20 @@ export function PatientsPage({
   const [quickStatus, setQuickStatus] = useState<AppointmentStatus>('scheduled');
   const [quickNotes, setQuickNotes] = useState('');
   const [savingQuickAppointment, setSavingQuickAppointment] = useState(false);
+
+  // Descarga de diagnóstico y récipes emitidos
+  const [downloadingDiagnosisFormat, setDownloadingDiagnosisFormat] = useState<
+    'pdf' | 'txt' | null
+  >(null);
+  const [recipes, setRecipes] = useState<PatientRecipeDTO[]>([]);
+  const [loadingRecipes, setLoadingRecipes] = useState(false);
+  const [recipesError, setRecipesError] = useState<unknown>(null);
+  const [recipeActionId, setRecipeActionId] = useState<number | null>(null);
+  const [recipeModalState, setRecipeModalState] = useState<{
+    open: boolean;
+    appointmentId: number | null;
+    suggestedText: string | null;
+  }>({ open: false, appointmentId: null, suggestedText: null });
 
   const loadPatients = useCallback(
     async (query: string, signal?: AbortSignal) => {
@@ -184,19 +256,38 @@ export function PatientsPage({
     }
   }, []);
 
+  const loadPatientRecipes = useCallback(async (patientId: number, signal?: AbortSignal) => {
+    setLoadingRecipes(true);
+    setRecipesError(null);
+    try {
+      const list = await listPatientRecipes(patientId, signal);
+      if (signal?.aborted) return;
+      setRecipes(list);
+    } catch (err) {
+      if (signal?.aborted) return;
+      setRecipesError(err);
+      setRecipes([]);
+    } finally {
+      if (!signal?.aborted) setLoadingRecipes(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (selectedPatientId === null) {
       setDetail(null);
       setDetailError(null);
+      setRecipes([]);
+      setRecipesError(null);
       return;
     }
     const controller = new AbortController();
     setEditingAppointmentId(null);
     void loadPatientDetail(selectedPatientId, controller.signal);
+    void loadPatientRecipes(selectedPatientId, controller.signal);
     return () => {
       controller.abort();
     };
-  }, [selectedPatientId, refreshSignal, loadPatientDetail]);
+  }, [selectedPatientId, refreshSignal, loadPatientDetail, loadPatientRecipes]);
 
   const handleSelectPatient = (patientId: number) => {
     onSelectPatientId(patientId);
@@ -303,21 +394,80 @@ export function PatientsPage({
     setQuickNotes(apt.notes ?? '');
   };
 
-  const saveQuickEditAppointment = async (appointmentId: number) => {
+  const saveQuickEditAppointment = async (apt: PatientDetailAppointmentDTO) => {
     if (!detail) return;
+    const previousStatus = apt.status;
     setSavingQuickAppointment(true);
     try {
-      await updateAppointment(appointmentId, {
+      const updated = await updateAppointment(apt.id, {
         status: quickStatus,
         notes: quickNotes.trim() ? quickNotes.trim() : null,
       });
       showSuccess('Consulta actualizada');
       setEditingAppointmentId(null);
+      onAppointmentUpdated?.();
       await loadPatientDetail(detail.patient.id);
+
+      if (previousStatus !== 'completed' && updated.status === 'completed') {
+        setRecipeModalState({
+          open: true,
+          appointmentId: updated.id,
+          suggestedText: updated.notes,
+        });
+      }
     } catch (err) {
       showError('No se pudo actualizar la consulta', extractErrorMessage(err));
     } finally {
       setSavingQuickAppointment(false);
+    }
+  };
+
+  const handleDownloadDiagnosis = async (format: 'pdf' | 'txt') => {
+    if (!detail) return;
+    setDownloadingDiagnosisFormat(format);
+    try {
+      const filename = await downloadPatientDiagnosis(detail.patient.id, format);
+      showSuccess(`Diagnóstico descargado (${format.toUpperCase()})`, filename);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'EMPTY_DIAGNOSIS') {
+        showWarning('Diagnóstico vacío', err.message);
+      } else {
+        showError('No se pudo descargar el diagnóstico', extractErrorMessage(err));
+      }
+    } finally {
+      setDownloadingDiagnosisFormat(null);
+    }
+  };
+
+  const handleDownloadRecipe = async (recipe: PatientRecipeDTO) => {
+    setRecipeActionId(recipe.id);
+    try {
+      await downloadPatientRecipe(recipe.patient_id, recipe.id, recipe.original_name);
+      showSuccess('Récipe descargado', recipe.original_name);
+    } catch (err) {
+      showError('No se pudo descargar el récipe', extractErrorMessage(err));
+    } finally {
+      setRecipeActionId(null);
+    }
+  };
+
+  const handlePrintRecipe = async (recipe: PatientRecipeDTO) => {
+    setRecipeActionId(recipe.id);
+    try {
+      if (recipe.file_type === 'pdf') {
+        await printPatientRecipeInHiddenIframe(recipe);
+        showSuccess('Preparando impresión de récipe', recipe.patient_name);
+      } else {
+        await downloadPatientRecipe(recipe.patient_id, recipe.id, recipe.original_name);
+        showInfo(
+          'Récipe Word descargado',
+          'Las plantillas .docx se descargan para imprimirse desde Microsoft Word o LibreOffice.',
+        );
+      }
+    } catch (err) {
+      showError('No se pudo imprimir el récipe', extractErrorMessage(err));
+    } finally {
+      setRecipeActionId(null);
     }
   };
 
@@ -546,6 +696,29 @@ export function PatientsPage({
                     <Edit3 className="h-3.5 w-3.5" />
                     Editar ficha
                   </button>
+                  <div className="inline-flex overflow-hidden rounded-xl border border-sky-200 bg-sky-50/70">
+                    <button
+                      type="button"
+                      disabled={downloadingDiagnosisFormat !== null}
+                      onClick={() => void handleDownloadDiagnosis('pdf')}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 disabled:opacity-50"
+                      title="Descargar diagnóstico y notas clínicas en PDF"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {downloadingDiagnosisFormat === 'pdf'
+                        ? 'Generando...'
+                        : 'Descargar Diagnóstico (PDF)'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={downloadingDiagnosisFormat !== null}
+                      onClick={() => void handleDownloadDiagnosis('txt')}
+                      className="border-l border-sky-200 px-2.5 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 disabled:opacity-50"
+                      title="Descargar diagnóstico en texto plano (.txt)"
+                    >
+                      {downloadingDiagnosisFormat === 'txt' ? '...' : 'TXT'}
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setConfirmDeletePatient(true)}
@@ -709,14 +882,21 @@ export function PatientsPage({
                               </select>
                             </div>
 
-                            <textarea
-                              rows={4}
-                              maxLength={8000}
-                              value={quickNotes}
-                              onChange={(e) => setQuickNotes(e.target.value)}
-                              placeholder="Notas clínicas de la consulta..."
-                              className="w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-100"
-                            />
+                            <div className="space-y-1">
+                              <div className="flex justify-end">
+                                <span className="text-[11px] text-slate-500 tabular-nums">
+                                  {quickNotes.length} / 10,000
+                                </span>
+                              </div>
+                              <textarea
+                                rows={4}
+                                maxLength={10000}
+                                value={quickNotes}
+                                onChange={(e) => setQuickNotes(e.target.value)}
+                                placeholder="Notas clínicas de la consulta..."
+                                className="w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-100"
+                              />
+                            </div>
 
                             <div className="flex items-center justify-end gap-2">
                               <button
@@ -730,7 +910,7 @@ export function PatientsPage({
                               <button
                                 type="button"
                                 disabled={savingQuickAppointment}
-                                onClick={() => void saveQuickEditAppointment(apt.id)}
+                                onClick={() => void saveQuickEditAppointment(apt)}
                                 className="inline-flex items-center gap-1 rounded-lg bg-sky-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
                               >
                                 <Check className="h-3.5 w-3.5" />
@@ -769,7 +949,7 @@ export function PatientsPage({
                     Expedientes cargados ({detail.files.length})
                   </h3>
                   <p className="text-xs text-slate-500">
-                    PDF, Office, texto/CSV e imágenes hasta 25 MB etiquetados por fecha
+                    PDF, Office, texto/CSV e imágenes hasta 200 MB etiquetados por fecha
                   </p>
                 </div>
 
@@ -882,9 +1062,153 @@ export function PatientsPage({
                 </div>
               )}
             </div>
+
+            {/* Récipes Emitidos (Historial) */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                    <ScrollText className="h-4 w-4 text-sky-700" />
+                    Récipes Emitidos (Historial) ({recipes.length})
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Prescripciones médicas generadas para {detail.patient.full_name}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRecipeModalState({
+                      open: true,
+                      appointmentId: null,
+                      suggestedText: null,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-teal-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  Emitir nuevo récipe
+                </button>
+              </div>
+
+              {loadingRecipes ? (
+                <div className="mt-4">
+                  <ListSkeleton rows={2} />
+                </div>
+              ) : recipesError ? (
+                <div className="mt-4">
+                  <ErrorBanner
+                    error={recipesError}
+                    onRetry={() => void loadPatientRecipes(detail.patient.id)}
+                  />
+                </div>
+              ) : recipes.length === 0 ? (
+                <div className="mt-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">
+                  Aún no se han emitido récipes para este paciente. Puedes emitir uno desde aquí o
+                  al completar una consulta.
+                </div>
+              ) : (
+                <div className="mt-4 space-y-4">
+                  {groupRecipesByIssueDate(recipes).map((group) => (
+                    <div
+                      key={group.date}
+                      className="overflow-hidden rounded-xl border border-slate-200"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5">
+                        <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                          <Calendar className="h-3.5 w-3.5 text-sky-700" />
+                          <span>{formatRecipeGroupHeading(group.date)}</span>
+                        </div>
+                        <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800 tabular-nums">
+                          {group.recipes.length}{' '}
+                          {group.recipes.length === 1 ? 'récipe' : 'récipes'}
+                        </span>
+                      </div>
+
+                      <div className="divide-y divide-slate-200 bg-white">
+                        {group.recipes.map((recipe) => {
+                          const issueDate = getRecipeIssueDate(recipe);
+                          return (
+                            <div
+                              key={recipe.id}
+                              className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5 hover:bg-slate-50/70"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800 tabular-nums">
+                                    <Calendar className="h-3 w-3" />
+                                    Emisión: {formatDate(issueDate)}
+                                  </span>
+                                  <span className="text-[11px] text-slate-400 tabular-nums">
+                                    {formatDateTime(recipe.created_at)}
+                                  </span>
+                                  <span
+                                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                      recipe.file_type === 'pdf'
+                                        ? 'bg-rose-50 text-rose-700'
+                                        : 'bg-indigo-50 text-indigo-700'
+                                    }`}
+                                  >
+                                    {recipe.file_type}
+                                  </span>
+                                  <span className="truncate text-[11px] text-slate-500">
+                                    {recipe.original_name}
+                                  </span>
+                                </div>
+                                <p className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-sm text-slate-800">
+                                  {recipe.recipe_text}
+                                </p>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={recipeActionId === recipe.id}
+                                  onClick={() => void handleDownloadRecipe(recipe)}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800 disabled:opacity-50"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  Descargar
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={recipeActionId === recipe.id}
+                                  onClick={() => void handlePrintRecipe(recipe)}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50"
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                  Imprimir
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         ) : null}
       </section>
+
+      <RecipeIssueModal
+        open={recipeModalState.open && detail !== null}
+        patientId={detail?.patient.id ?? null}
+        patientName={detail?.patient.full_name ?? ''}
+        appointmentId={recipeModalState.appointmentId}
+        suggestedText={recipeModalState.suggestedText}
+        onClose={() =>
+          setRecipeModalState({ open: false, appointmentId: null, suggestedText: null })
+        }
+        onIssued={() => {
+          if (detail) {
+            void loadPatientRecipes(detail.patient.id);
+          }
+        }}
+      />
 
       <ConfirmModal
         open={confirmDeletePatient}

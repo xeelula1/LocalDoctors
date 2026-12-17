@@ -2,9 +2,14 @@ import { apiRequest } from './client';
 import type { AppointmentReminderDTO } from '../types/api';
 
 export async function listReminders(signal?: AbortSignal): Promise<AppointmentReminderDTO[]> {
-  const data = await apiRequest<{ reminders: AppointmentReminderDTO[] }>('/api/reminders', {
-    signal,
+  const tzOffsetMinutes = new Date().getTimezoneOffset();
+  const params = new URLSearchParams({
+    tzOffsetMinutes: String(tzOffsetMinutes),
   });
+  const data = await apiRequest<{ reminders: AppointmentReminderDTO[] }>(
+    `/api/reminders?${params.toString()}`,
+    { signal },
+  );
   return data.reminders;
 }
 

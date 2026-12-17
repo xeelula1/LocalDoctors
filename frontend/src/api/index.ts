@@ -6,3 +6,5 @@ export * from './reminders';
 export * from './files';
 export * from './guides';
 export * from './search';
+export * from './recipes';
+export * from './backup';

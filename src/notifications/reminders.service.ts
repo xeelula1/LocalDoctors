@@ -9,6 +9,7 @@ export interface AppointmentReminderDTO {
   date_time: string;
   reason: string;
   hours_remaining: number;
+  day_label: 'Hoy' | 'Mañana';
   message: string;
 }
 
@@ -21,15 +22,45 @@ interface ReminderRow {
 }
 
 /**
- * Returns active reminders strictly inside [now, now + 24h] for the authenticated doctor.
+ * Returns active reminders within [now, max(now + 24h, end of tomorrow local)] for the authenticated doctor.
  */
 export function getUpcoming24hReminders(
   db: DatabaseSync,
   doctorId: number,
-  now: Date = new Date()
+  now: Date = new Date(),
+  tzOffsetMinutes: number = now.getTimezoneOffset()
 ): AppointmentReminderDTO[] {
   const nowMs = now.getTime();
-  const maxMs = nowMs + REMINDER_WINDOW_MS;
+  const safeOffsetMinutes =
+    Number.isInteger(tzOffsetMinutes) && tzOffsetMinutes >= -840 && tzOffsetMinutes <= 840
+      ? tzOffsetMinutes
+      : now.getTimezoneOffset();
+  const offsetMs = safeOffsetMinutes * 60_000;
+  const localNow = new Date(nowMs - offsetMs);
+
+  const todayEndMs =
+    Date.UTC(
+      localNow.getUTCFullYear(),
+      localNow.getUTCMonth(),
+      localNow.getUTCDate(),
+      23,
+      59,
+      59,
+      999
+    ) + offsetMs;
+
+  const tomorrowEndMs =
+    Date.UTC(
+      localNow.getUTCFullYear(),
+      localNow.getUTCMonth(),
+      localNow.getUTCDate() + 1,
+      23,
+      59,
+      59,
+      999
+    ) + offsetMs;
+
+  const maxMs = Math.max(nowMs + REMINDER_WINDOW_MS, tomorrowEndMs);
 
   const rows = db
     .prepare(
@@ -58,6 +89,7 @@ export function getUpcoming24hReminders(
     }
 
     const hoursRemaining = Math.round(((appointmentMs - nowMs) / 3_600_000) * 10) / 10;
+    const dayLabel: 'Hoy' | 'Mañana' = appointmentMs <= todayEndMs ? 'Hoy' : 'Mañana';
 
     reminders.push({
       sortMs: appointmentMs,
@@ -68,7 +100,8 @@ export function getUpcoming24hReminders(
         date_time: row.date_time,
         reason: row.reason,
         hours_remaining: hoursRemaining,
-        message: `Cita con ${row.patient_name} en ${hoursRemaining} h (${row.reason}).`,
+        day_label: dayLabel,
+        message: `[${dayLabel}] Cita con ${row.patient_name} en ${hoursRemaining} h (${row.reason}).`,
       },
     });
   }

@@ -7,9 +7,11 @@ export interface MigrationResult {
   migratedDoctors: number;
   migratedPatients: number;
   removedLegacyTables: string[];
+  appliedVersions?: string[];
 }
 
 const MIGRATION_VERSION = '002_localdoctors_v2';
+const MIGRATION_V21_VERSION = '003_localdoctors_v2_1';
 const LEGACY_TABLES = ['alerts', 'health_metrics', 'notifications'] as const;
 
 interface TableColumnInfo {
@@ -450,74 +452,108 @@ function restoreBackupIfNeeded(dbFilePath: string | undefined, backupPath: strin
   }
 }
 
-/**
- * Executes idempotent SQLite schema creation / non-destructive v2 migration.
- */
-export function runMigrations(db: DatabaseSync, dbFilePath?: string): MigrationResult {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      version TEXT PRIMARY KEY,
-      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-  `);
-
-  const alreadyApplied = db
-    .prepare('SELECT version FROM schema_migrations WHERE version = ?')
-    .get(MIGRATION_VERSION) as { version: string } | undefined;
-
-  if (alreadyApplied) {
-    return {
-      applied: false,
-      backupPath: null,
-      migratedDoctors: 0,
-      migratedPatients: 0,
-      removedLegacyTables: [],
-    };
-  }
-
-  const hasLegacyUsers = tableExists(db, 'users');
-  let backupPath: string | null = null;
-
-  if (hasLegacyUsers && dbFilePath && dbFilePath !== ':memory:' && fs.existsSync(dbFilePath)) {
-    try {
-      db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-    } catch {
-      // Ignore checkpoint errors when journal mode is not WAL.
-    }
-    backupPath = `${dbFilePath}.bak.${formatBackupTimestamp()}`;
-    fs.copyFileSync(dbFilePath, backupPath);
-  }
-
-  let migratedDoctors = 0;
-  let migratedPatients = 0;
-  const removedLegacyTables: string[] = [];
-
+function applyV21Migration(db: DatabaseSync): void {
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN IMMEDIATE;');
 
   try {
-    if (!hasLegacyUsers) {
-      createV2CoreTables(db);
-    } else {
-      migratedDoctors = migrateLegacyUsers(db);
-      migratedPatients = migrateLegacyPatients(db);
-      migrateLegacyAppointments(db);
-    }
+    db.exec(`
+      DROP TABLE IF EXISTS patient_files_v21;
+      CREATE TABLE patient_files_v21 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+        doctor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        original_name TEXT NOT NULL,
+        stored_name TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        extension TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 209715200),
+        file_date TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO patient_files_v21 (
+        id, patient_id, doctor_id, original_name, stored_name, relative_path,
+        mime_type, extension, size_bytes, file_date, created_at
+      )
+      SELECT
+        id, patient_id, doctor_id, original_name, stored_name, relative_path,
+        mime_type, extension, size_bytes, file_date, created_at
+      FROM patient_files;
+      DROP TABLE patient_files;
+      ALTER TABLE patient_files_v21 RENAME TO patient_files;
+      CREATE INDEX IF NOT EXISTS idx_patient_files_patient_doctor
+        ON patient_files(patient_id, doctor_id, file_date DESC);
 
-    for (const legacyTable of LEGACY_TABLES) {
-      if (tableExists(db, legacyTable)) {
-        removedLegacyTables.push(legacyTable);
-      }
-      db.exec(`DROP TABLE IF EXISTS ${legacyTable};`);
-    }
+      DROP TABLE IF EXISTS doctor_guides_v21;
+      CREATE TABLE doctor_guides_v21 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        doctor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'General',
+        original_name TEXT NOT NULL,
+        stored_name TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        extension TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 209715200),
+        file_date TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO doctor_guides_v21 (
+        id, doctor_id, title, category, original_name, stored_name, relative_path,
+        mime_type, extension, size_bytes, file_date, created_at
+      )
+      SELECT
+        id, doctor_id, title, category, original_name, stored_name, relative_path,
+        mime_type, extension, size_bytes, file_date, created_at
+      FROM doctor_guides;
+      DROP TABLE doctor_guides;
+      ALTER TABLE doctor_guides_v21 RENAME TO doctor_guides;
+      CREATE INDEX IF NOT EXISTS idx_doctor_guides_doctor
+        ON doctor_guides(doctor_id, category, file_date DESC);
 
-    createV2ExtensionTables(db);
+      CREATE TABLE IF NOT EXISTS recipe_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        doctor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        file_type TEXT NOT NULL CHECK (file_type IN ('pdf', 'docx')),
+        original_name TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        margins_json TEXT NOT NULL DEFAULT '{"top":120,"right":48,"bottom":72,"left":48,"fontSize":11}',
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_recipe_templates_doctor
+        ON recipe_templates(doctor_id, is_active, id DESC);
 
-    db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(MIGRATION_VERSION);
+      CREATE TABLE IF NOT EXISTS patient_recipes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        doctor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+        appointment_id INTEGER REFERENCES appointments(id) ON DELETE SET NULL,
+        template_id INTEGER REFERENCES recipe_templates(id) ON DELETE SET NULL,
+        patient_name TEXT NOT NULL,
+        recipe_text TEXT NOT NULL,
+        medications_text TEXT,
+        instructions_text TEXT,
+        issue_date TEXT,
+        file_type TEXT NOT NULL CHECK (file_type IN ('pdf', 'docx')),
+        original_name TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_patient_recipes_patient_doctor
+        ON patient_recipes(patient_id, doctor_id, created_at DESC, id DESC);
+    `);
+
+    db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(MIGRATION_V21_VERSION);
 
     const preCommitFkErrors = db.prepare('PRAGMA foreign_key_check;').all();
     if (preCommitFkErrors.length > 0) {
-      throw new Error(`Foreign key check failed during migration: ${JSON.stringify(preCommitFkErrors)}`);
+      throw new Error(
+        `Foreign key check failed during v2.1 migration: ${JSON.stringify(preCommitFkErrors)}`
+      );
     }
 
     db.exec('COMMIT;');
@@ -534,15 +570,144 @@ export function runMigrations(db: DatabaseSync, dbFilePath?: string): MigrationR
   db.exec('PRAGMA foreign_keys = ON;');
   const postCommitFkErrors = db.prepare('PRAGMA foreign_key_check;').all();
   if (postCommitFkErrors.length > 0) {
-    restoreBackupIfNeeded(dbFilePath, backupPath);
-    throw new Error(`Foreign key check failed after commit: ${JSON.stringify(postCommitFkErrors)}`);
+    throw new Error(
+      `Foreign key check failed after v2.1 commit: ${JSON.stringify(postCommitFkErrors)}`
+    );
+  }
+}
+
+function ensurePatientRecipesColumns(db: DatabaseSync): boolean {
+  if (!tableExists(db, 'patient_recipes')) {
+    return false;
+  }
+  const cols = getColumnNames(db, 'patient_recipes');
+  let altered = false;
+  if (!cols.has('issue_date')) {
+    db.exec('ALTER TABLE patient_recipes ADD COLUMN issue_date TEXT;');
+    altered = true;
+  }
+  if (!cols.has('medications_text')) {
+    db.exec('ALTER TABLE patient_recipes ADD COLUMN medications_text TEXT;');
+    altered = true;
+  }
+  if (!cols.has('instructions_text')) {
+    db.exec('ALTER TABLE patient_recipes ADD COLUMN instructions_text TEXT;');
+    altered = true;
+  }
+  return altered;
+}
+
+/**
+ * Executes idempotent SQLite schema creation / non-destructive v2 & v2.1 migrations.
+ */
+export function runMigrations(db: DatabaseSync, dbFilePath?: string): MigrationResult {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+
+  const alreadyAppliedV2 = db
+    .prepare('SELECT version FROM schema_migrations WHERE version = ?')
+    .get(MIGRATION_VERSION) as { version: string } | undefined;
+
+  const alreadyAppliedV21 = db
+    .prepare('SELECT version FROM schema_migrations WHERE version = ?')
+    .get(MIGRATION_V21_VERSION) as { version: string } | undefined;
+
+  if (alreadyAppliedV2 && alreadyAppliedV21) {
+    const columnsAdded = ensurePatientRecipesColumns(db);
+    return {
+      applied: columnsAdded,
+      backupPath: null,
+      migratedDoctors: 0,
+      migratedPatients: 0,
+      removedLegacyTables: [],
+    };
   }
 
+  let backupPath: string | null = null;
+  let migratedDoctors = 0;
+  let migratedPatients = 0;
+  const removedLegacyTables: string[] = [];
+  const appliedVersions: string[] = [];
+
+  if (!alreadyAppliedV2) {
+    const hasLegacyUsers = tableExists(db, 'users');
+
+    if (hasLegacyUsers && dbFilePath && dbFilePath !== ':memory:' && fs.existsSync(dbFilePath)) {
+      try {
+        db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      } catch {
+        // Ignore checkpoint errors when journal mode is not WAL.
+      }
+      backupPath = `${dbFilePath}.bak.${formatBackupTimestamp()}`;
+      fs.copyFileSync(dbFilePath, backupPath);
+    }
+
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+
+    try {
+      if (!hasLegacyUsers) {
+        createV2CoreTables(db);
+      } else {
+        migratedDoctors = migrateLegacyUsers(db);
+        migratedPatients = migrateLegacyPatients(db);
+        migrateLegacyAppointments(db);
+      }
+
+      for (const legacyTable of LEGACY_TABLES) {
+        if (tableExists(db, legacyTable)) {
+          removedLegacyTables.push(legacyTable);
+        }
+        db.exec(`DROP TABLE IF EXISTS ${legacyTable};`);
+      }
+
+      createV2ExtensionTables(db);
+
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(MIGRATION_VERSION);
+
+      const preCommitFkErrors = db.prepare('PRAGMA foreign_key_check;').all();
+      if (preCommitFkErrors.length > 0) {
+        throw new Error(`Foreign key check failed during migration: ${JSON.stringify(preCommitFkErrors)}`);
+      }
+
+      db.exec('COMMIT;');
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK;');
+      } catch {
+        // Ignore rollback errors if transaction already aborted.
+      }
+      db.exec('PRAGMA foreign_keys = ON;');
+      throw error;
+    }
+
+    db.exec('PRAGMA foreign_keys = ON;');
+    const postCommitFkErrors = db.prepare('PRAGMA foreign_key_check;').all();
+    if (postCommitFkErrors.length > 0) {
+      restoreBackupIfNeeded(dbFilePath, backupPath);
+      throw new Error(`Foreign key check failed after commit: ${JSON.stringify(postCommitFkErrors)}`);
+    }
+
+    appliedVersions.push(MIGRATION_VERSION);
+  }
+
+  if (!alreadyAppliedV21) {
+    applyV21Migration(db);
+    appliedVersions.push(MIGRATION_V21_VERSION);
+  }
+
+  ensurePatientRecipesColumns(db);
+
   return {
-    applied: true,
+    applied: appliedVersions.length > 0,
     backupPath,
     migratedDoctors,
     migratedPatients,
     removedLegacyTables,
+    appliedVersions,
   };
 }

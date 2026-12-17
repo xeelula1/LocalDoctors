@@ -1,7 +1,9 @@
 import {
+  Archive,
   BookOpen,
   CalendarClock,
   CalendarPlus,
+  FileText,
   LogOut,
   Stethoscope,
   Users,
@@ -10,13 +12,14 @@ import {
 import type { DoctorPublicDTO } from '../types/api';
 import { getInitials } from '../utils/format';
 
-export type ActiveTab = 'patients' | 'appointments' | 'guides';
+export type ActiveTab = 'patients' | 'appointments' | 'guides' | 'recipe-templates';
 
 interface SidebarProps {
   doctor: DoctorPublicDTO;
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
   onNewAppointment: () => void;
+  onOpenBackupModal: () => void;
   onLogout: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -46,6 +49,12 @@ const NAV_ITEMS: Array<{
     description: 'Protocolos y biblioteca',
     Icon: BookOpen,
   },
+  {
+    id: 'recipe-templates',
+    label: 'Formato de Récipes',
+    description: 'Membretes PDF/Word y márgenes',
+    Icon: FileText,
+  },
 ];
 
 export function Sidebar({
@@ -53,6 +62,7 @@ export function Sidebar({
   activeTab,
   onSelectTab,
   onNewAppointment,
+  onOpenBackupModal,
   onLogout,
   mobileOpen,
   onCloseMobile,
@@ -143,8 +153,20 @@ export function Sidebar({
 
         <button
           type="button"
+          onClick={() => {
+            onOpenBackupModal();
+            onCloseMobile();
+          }}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-sky-700/60 bg-sky-900/40 px-3 py-2 text-xs font-semibold text-sky-200 transition hover:border-sky-500 hover:bg-sky-900/70 hover:text-white"
+        >
+          <Archive className="h-4 w-4" />
+          Copia de Seguridad
+        </button>
+
+        <button
+          type="button"
           onClick={onLogout}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-rose-500/50 hover:bg-rose-950/40 hover:text-rose-200"
+          className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-rose-500/50 hover:bg-rose-950/40 hover:text-rose-200"
         >
           <LogOut className="h-4 w-4" />
           Cerrar sesión

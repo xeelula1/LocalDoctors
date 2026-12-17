@@ -1,4 +1,4 @@
-import { apiRequest } from './client';
+import { apiDownload, apiRequest } from './client';
 import type {
   PatientDetailDTO,
   PatientListItemDTO,
@@ -49,4 +49,14 @@ export async function deletePatient(patientId: number): Promise<boolean> {
     method: 'DELETE',
   });
   return data.deleted;
+}
+
+export async function downloadPatientDiagnosis(
+  patientId: number,
+  format: 'pdf' | 'txt' = 'pdf',
+): Promise<string> {
+  return apiDownload(
+    `/api/patients/${patientId}/diagnosis/download?format=${format}`,
+    `diagnostico-paciente-${patientId}.${format}`,
+  );
 }

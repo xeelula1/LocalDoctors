@@ -6,9 +6,11 @@ import 'multer';
 import yazl from 'yazl';
 import {
   BadRequestError,
+  type ValidatedFileMeta,
   assertConfinedPath,
   resolveUniqueFilePath,
   validateUploadedFile,
+  validateUploadedFileOnDisk,
 } from './file-validator';
 
 export class NotFoundError extends Error {
@@ -183,24 +185,70 @@ function resolveStoredFilePath(storageDir: string, relativePath: string): string
   return assertConfinedPath(storageDir, path.join(storageDir, ...normalizedSegments));
 }
 
-function writeFileAtomicallyOrCleanup(
-  targetDir: string,
-  safeOriginalName: string,
-  buffer: Buffer,
-  persistRecord: (storedName: string, fullPath: string) => number
-): number {
-  fs.mkdirSync(targetDir, { recursive: true });
-  const { storedName, fullPath } = resolveUniqueFilePath(targetDir, safeOriginalName);
-  fs.writeFileSync(fullPath, buffer);
-
+function moveFileIntoTarget(sourcePath: string, targetPath: string): void {
   try {
-    return persistRecord(storedName, fullPath);
-  } catch (error) {
-    if (fs.existsSync(fullPath)) {
-      fs.rmSync(fullPath, { force: true });
+    fs.renameSync(sourcePath, targetPath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'EXDEV') {
+      throw err;
     }
-    throw error;
+    fs.copyFileSync(sourcePath, targetPath);
+    fs.rmSync(sourcePath, { force: true });
   }
+}
+
+function persistUploadedFile(
+  targetDir: string,
+  file: Express.Multer.File,
+  persistRecord: (
+    validated: ValidatedFileMeta,
+    sizeBytes: number,
+    storedName: string,
+    fullPath: string
+  ) => number
+): number {
+  if (file.path) {
+    const sizeBytes =
+      typeof file.size === 'number' && file.size >= 0 ? file.size : fs.statSync(file.path).size;
+    const validated = validateUploadedFileOnDisk(
+      file.path,
+      file.originalname,
+      sizeBytes,
+      file.mimetype
+    );
+    fs.mkdirSync(targetDir, { recursive: true });
+    const { storedName, fullPath } = resolveUniqueFilePath(targetDir, validated.safeOriginalName);
+    moveFileIntoTarget(file.path, fullPath);
+
+    try {
+      return persistRecord(validated, sizeBytes, storedName, fullPath);
+    } catch (error) {
+      if (fs.existsSync(fullPath)) {
+        fs.rmSync(fullPath, { force: true });
+      }
+      throw error;
+    }
+  }
+
+  if (file.buffer) {
+    const validated = validateUploadedFile(file.originalname, file.buffer, file.mimetype);
+    const sizeBytes = file.buffer.length;
+    fs.mkdirSync(targetDir, { recursive: true });
+    const { storedName, fullPath } = resolveUniqueFilePath(targetDir, validated.safeOriginalName);
+    fs.writeFileSync(fullPath, file.buffer);
+
+    try {
+      return persistRecord(validated, sizeBytes, storedName, fullPath);
+    } catch (error) {
+      if (fs.existsSync(fullPath)) {
+        fs.rmSync(fullPath, { force: true });
+      }
+      throw error;
+    }
+  }
+
+  throw new BadRequestError('El archivo no puede estar vacío.', 'EMPTY_FILE');
 }
 
 /**
@@ -215,7 +263,6 @@ export function savePatientFile(
   fileDate?: string
 ): PatientFileDTO {
   assertOwnedActivePatient(db, doctorId, patientId);
-  const validated = validateUploadedFile(file.originalname, file.buffer, file.mimetype);
   const normalizedDate = normalizeFileDate(fileDate);
 
   const patientDir = assertConfinedPath(
@@ -223,11 +270,10 @@ export function savePatientFile(
     path.join(storageDir, 'doctors', String(doctorId), 'patients', String(patientId))
   );
 
-  const insertedId = writeFileAtomicallyOrCleanup(
+  const insertedId = persistUploadedFile(
     patientDir,
-    validated.safeOriginalName,
-    file.buffer,
-    (storedName, fullPath) => {
+    file,
+    (validated, sizeBytes, storedName, fullPath) => {
       const relativePath = toPosixRelativePath(storageDir, fullPath);
       const result = db
         .prepare(
@@ -251,7 +297,7 @@ export function savePatientFile(
           relativePath,
           validated.mimeType,
           validated.extension,
-          file.buffer.length,
+          sizeBytes,
           normalizedDate
         );
       return Number(result.lastInsertRowid);
@@ -456,12 +502,8 @@ export function saveDoctorGuide(
   file: Express.Multer.File,
   meta: { title?: string; category?: string; fileDate?: string }
 ): DoctorGuideDTO {
-  const validated = validateUploadedFile(file.originalname, file.buffer, file.mimetype);
   const normalizedDate = normalizeFileDate(meta.fileDate);
-
   const rawTitle = meta.title?.trim();
-  const title = (rawTitle || path.parse(validated.safeOriginalName).name || validated.safeOriginalName)
-    .slice(0, 200);
   const category = (meta.category?.trim() || 'General').slice(0, 80);
 
   const guidesDir = assertConfinedPath(
@@ -469,11 +511,15 @@ export function saveDoctorGuide(
     path.join(storageDir, 'doctors', String(doctorId), 'guides')
   );
 
-  const insertedId = writeFileAtomicallyOrCleanup(
+  const insertedId = persistUploadedFile(
     guidesDir,
-    validated.safeOriginalName,
-    file.buffer,
-    (storedName, fullPath) => {
+    file,
+    (validated, sizeBytes, storedName, fullPath) => {
+      const title = (
+        rawTitle ||
+        path.parse(validated.safeOriginalName).name ||
+        validated.safeOriginalName
+      ).slice(0, 200);
       const relativePath = toPosixRelativePath(storageDir, fullPath);
       const result = db
         .prepare(
@@ -499,7 +545,7 @@ export function saveDoctorGuide(
           relativePath,
           validated.mimeType,
           validated.extension,
-          file.buffer.length,
+          sizeBytes,
           normalizedDate
         );
       return Number(result.lastInsertRowid);

@@ -79,7 +79,7 @@ export function RemindersPopover({
           <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-4 py-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                Recordatorios próximas 24 h
+                Recordatorios (Hoy / Mañana)
               </h3>
               <p className="text-[11px] text-slate-500">
                 Actualización automática cada 60 segundos
@@ -140,8 +140,17 @@ export function RemindersPopover({
                         }}
                         className="text-left"
                       >
-                        <p className="text-sm font-semibold text-slate-900 hover:text-sky-700">
-                          {rem.patient_name}
+                        <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900 hover:text-sky-700">
+                          <span>{rem.patient_name}</span>
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                              rem.day_label === 'Hoy'
+                                ? 'bg-teal-100 text-teal-800 ring-1 ring-teal-200'
+                                : 'bg-sky-100 text-sky-800 ring-1 ring-sky-200'
+                            }`}
+                          >
+                            {rem.day_label}
+                          </span>
                         </p>
                         <p className="mt-0.5 text-xs text-slate-600">{rem.message}</p>
                       </button>

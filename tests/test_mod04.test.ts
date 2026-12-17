@@ -346,7 +346,7 @@ describe('MOD-04 — Consultas Pendientes, Notas Editables y Recordatorios 24h',
 
     const nowMs = Date.now();
     const in6h = new Date(nowMs + 6 * 3_600_000).toISOString();
-    const in30h = new Date(nowMs + 30 * 3_600_000).toISOString();
+    const in72h = new Date(nowMs + 72 * 3_600_000).toISOString();
     const past1h = new Date(nowMs - 1 * 3_600_000).toISOString();
 
     const r6h = await request(app)
@@ -364,7 +364,7 @@ describe('MOD-04 — Consultas Pendientes, Notas Editables y Recordatorios 24h',
     await request(app)
       .post('/api/appointments')
       .set('Authorization', `Bearer ${docA.token}`)
-      .send({ patient_id: patientA, date_time: in30h, reason: 'Cita lejana (+30h)' });
+      .send({ patient_id: patientA, date_time: in72h, reason: 'Cita lejana (+72h)' });
 
     await request(app)
       .post('/api/appointments')

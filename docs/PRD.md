@@ -1,35 +1,37 @@
-# PRD — LocalDoctors (MVP)
+# PRD — LocalDoctors v2.1 (Actualización Operativa)
 
 ## 1. Problema y Métrica de Éxito
-- **Problema:** Los doctores operan una app clínica heredada con métricas ajenas a la consulta, sin gestión local de expedientes/guías ni acceso privado de escritorio en español.
-- **Métrica de éxito:** 100% de operación local (pacientes, citas, notas, expedientes y guías) sin módulo de métricas, aislamiento total entre doctores y arranque en Windows/ChromeOS.
+- **Problema:** En LocalDoctors v2.0.0 los recordatorios omiten citas de mañana (>24 h exactas) sin alerta visual inmediata, faltan gestión de plantillas y emisión automática de récipes, los topes de archivos (25 MB) y notas resultan cortos y no existe copia de seguridad portátil entre equipos.
+- **Métrica de éxito:** 100% de continuidad sobre datos y operación local v2.0.0, alertas visibles al instante para hoy y todo mañana, flujo completo de récipe al completar consulta, carga hasta 200 MB, diagnósticos descargables de 10,000 caracteres y migración íntegra vía `.zip`.
 
 ## 2. Flujo Operativo (As-Is -> To-Be)
-- **As-Is:** Sistema multirol web con acceso de pacientes, métricas y alertas de salud, sin registro de doctores, sin carpetas locales de expedientes ni acceso desde escritorio.
-- **To-Be:** Doctor se registra o inicia sesión (usuario/correo, o elige entre 3 sesiones recientes validando contraseña) -> revisa recordatorios de citas (24 h antes) y consultas pendientes -> gestiona fichas de pacientes y citas con notas editables -> sube y organiza expedientes o guías en carpetas locales y descarga expedientes en `.zip` -> opera todo en español desde Windows (bandeja) o ChromeOS.
+- **As-Is:** Citas de mañana fuera de 24 h exactas no avisan ni refrescan al momento; no existen plantillas ni emisión de récipes; archivos limitados a 25 MB; diagnóstico/notas cortos y sin descarga; sin respaldo portátil entre computadoras.
+- **To-Be:** Doctor inicia sesión o restaura su respaldo `.zip` en equipo nuevo -> recibe alerta visual inmediata para citas de hoy y todo mañana -> gestiona su plantilla de récipe `.pdf`/`.docx` -> atiende consulta, redacta/descarga diagnóstico (hasta 10,000 caracteres) y sube archivos hasta 200 MB -> al completar consulta, emite, descarga, imprime y archiva el récipe con su membrete -> exporta `.zip` portátil cuando requiera migrar.
 
 ## 3. Alcance MVP (In-Scope)
-- **MVP-01 Autenticación y Sesiones Privadas:** Registro de doctor (Nombre, Apellido, Cargo, Correo, Usuario, Contraseña), login por usuario o correo y acceso rápido de las 3 sesiones más recientes exigiendo contraseña y aislando datos/archivos por doctor.
-- **MVP-02 Pacientes, Consultas y Notas:** Dashboard estructurado de pacientes (alta y edición directa sin acceso de paciente, conservando asignaciones previas) con historial, última consulta y archivos; vista de Consultas Pendientes con fechas, campos actuales de cita y panel de notas editables al crear y tras la consulta.
-- **MVP-03 Expedientes y Guías Personales:** Espacio para subir y organizar documentos/guías personales del doctor; carga de expedientes en carpetas locales con actualización automática, etiqueta de fecha y descarga completa de carpeta del paciente en `.zip`.
-- **MVP-04 Búsqueda, Atajos y Recordatorios:** Interfaz 100% en español con buscador global de opciones, atajos rápidos (incluido buscador de pacientes por nombre) y notificaciones internas limitadas estrictamente a recordatorios de citas (24 h antes).
-- **MVP-05 Empaquetado Local:** Ejecutable local para Windows con acceso rápido desde la bandeja del sistema (iconos ocultos) y paquete compatible/ejecutable para ChromeOS, operando 100% local sin nube.
+- **MVP-01 Recordatorios de Citas Calendario y Alerta Visual:** Cubrir todas las citas pendientes de hoy y hasta el final del día calendario de mañana, actualizando de inmediato al crear o editar citas y disparando alerta visual visible dentro de la aplicación.
+- **MVP-02 Formato y Emisión Automática de Récipes:** Ventana dedicada para subir y gestionar plantilla de récipe (`.pdf` o `.docx`) conservando membrete y decoraciones; al marcar consulta como completada, desplegar automáticamente ventana de récipe precargada para redactar, descargar, imprimir directamente y guardar copia en el historial clínico del paciente.
+- **MVP-03 Expedientes y Guías hasta 200 MB:** Ampliar el límite permitido por archivo de 25 MB a 200 MB en expedientes y guías personales, preservando el almacenamiento en carpetas locales sin incrustar archivos pesados en el registro de datos.
+- **MVP-04 Diagnóstico y Notas de 10,000 Caracteres Descargables:** Permitir hasta 10,000 caracteres en diagnóstico/resumen clínico y notas del paciente, incorporando descarga directa del diagnóstico.
+- **MVP-05 Copia de Seguridad Portátil y Migración:** Exportar en `.zip` toda la sesión del doctor (perfil, pacientes, citas, récipes, plantilla, expedientes y guías) e incluir la opción/ventana **"Carga tu copia de seguridad"** desde el inicio de sesión (equipo nuevo) y desde la sesión activa para restaurar todo en otra máquina.
 
-## 4. Fuera de Alcance (V2)
-- Módulo heredado de métricas de salud y alertas clínicas (eliminado por completo).
-- Acceso/login para pacientes o administradores, multi-sede, flujos hospitalarios complejos y sincronización en la nube.
-- Notificaciones nativas del sistema operativo o avisos ajenos a recordatorios de citas.
+## 4. Fuera de Alcance (Post-v2.1)
+- Sincronización automática en la nube o respaldos remotos en tiempo real (la migración es manual vía `.zip` local).
+- Editor visual avanzado de diseño sobre plantillas (solo se respeta el `.pdf`/`.docx` cargado con su membrete y se rellena el texto del récipe).
+- Firma digital criptográfica, envío directo por mensajería/correo o combinación de múltiples doctores en una misma copia de seguridad.
+- Módulos retirados en v2.0.0 (métricas de salud heredadas y acceso de pacientes o administradores).
 
 ## 5. Reglas de Negocio y Casos Borde
-- **RN-01 Integridad y Limpieza:** Conservar pacientes y citas existentes asignados a su doctor sin destruir registros válidos; bloquear el inicio de sesión de cuentas no-doctor; retirar el módulo de métricas y alertas.
-- **RN-02 Privacidad y Sesiones:** Aislamiento estricto (ningún doctor ve pacientes, citas, guías o archivos de otro); las 3 sesiones recientes pre-rellenan usuario/correo pero exigen contraseña válida.
-- **RN-03 Validación y Almacenamiento Local:** En expedientes y guías aceptar solo PDF, imágenes y documentos Office no vacíos hasta 25 MB (rechazar vacíos o inválidos); almacenar archivos en carpetas locales guardando únicamente ruta y fecha en el registro; renombrar duplicados automáticamente con fecha/sufijo.
-- **RN-04 Citas y Recordatorios:** Toda cita requiere paciente asignado al doctor y fecha válida; notas del doctor editables al crear y después de la cita; alertas dentro de la app disparadas solo 24 h antes de la cita.
-- **RN-05 Exportación Segura:** La descarga de carpeta de un paciente genera un `.zip` exclusivo con sus documentos vigentes; si no tiene archivos, informar claramente sin exponer carpetas ajenas.
+- **RN-01 Recordatorios y Citas:** Incluir citas desde el momento actual hasta las 23:59 del día calendario de mañana (sin corte exacto de 24 h); refrescar de inmediato al crear, editar o cambiar estado; si no hay citas próximas, evitar falsas alertas.
+- **RN-02 Plantillas y Récipes:** Aceptar solo plantillas `.pdf` o `.docx` no vacías conservando su membrete y decoraciones; si el doctor completa una consulta sin plantilla cargada, permitir emitir, descargar, imprimir y guardar con formato limpio estándar; cancelar el récipe no revierte la consulta completada.
+- **RN-03 Archivos hasta 200 MB:** Aceptar únicamente PDF, imágenes y documentos Office no vacíos de hasta 200 MB (rechazar vacíos, corruptos o >200 MB con aviso claro en español); almacenar solo en carpetas locales y renombrar duplicados automáticamente.
+- **RN-04 Diagnóstico y Notas:** Admitir hasta 10,000 caracteres en diagnóstico/resumen clínico y notas del paciente (opcionales al crear, bloqueando o advirtiendo si exceden 10,000); impedir descarga de diagnóstico vacío y entregar archivo legible con identificación del paciente y fecha.
+- **RN-05 Portabilidad Segura (.zip):** La exportación empaqueta exclusivamente los datos y archivos del doctor autenticado; **"Carga tu copia de seguridad"** valida integridad y formato del `.zip` antes de restaurar, rechazando archivos corruptos o inválidos sin borrar ni mezclar datos locales existentes.
 
 ## 6. Criterios de Aceptación
-- [ ] **CA-01:** Doctor se registra con los 6 campos, entra con usuario o correo, ve hasta 3 sesiones recientes que exigen contraseña y no puede ver datos de otro doctor ni acceder con cuenta no-doctor.
-- [ ] **CA-02:** Doctor crea/edita pacientes y consultas con notas antes y después de la cita, conservando pacientes/citas existentes y sin rastro de métricas o alertas de salud.
-- [ ] **CA-03:** Subir PDF/imagen/Office <=25 MB guarda el archivo en disco local (solo ruta y fecha en el registro), renombra duplicados, actualiza el expediente con fecha y permite descargarlo completo en `.zip`.
-- [ ] **CA-04:** Buscador global, atajo por nombre de paciente, espacio de guías personales y recordatorios de citas (24 h) operan 100% en español y sin dependencias en la nube.
-- [ ] **CA-05:** El paquete ejecutable abre en Windows desde la bandeja del sistema y dispone de versión ejecutable/compatible para ChromeOS.
+- [ ] **CA-01:** Cita creada o editada para hoy o cualquier hora del día calendario de mañana (incluso >24 h exactas) refresca al instante y dispara alerta visual visible dentro de la aplicación sin recarga manual.
+- [ ] **CA-02:** En la ventana de Formato de Récipes, el doctor carga, reemplaza y gestiona plantillas `.pdf` o `.docx` preservando membrete y decoraciones, rechazando archivos vacíos o inválidos.
+- [ ] **CA-03:** Al marcar una consulta como completada, se despliega automáticamente el récipe precargado con el formato del doctor para redactar, descargar, mandar a imprimir directamente y guardarse automáticamente en el historial clínico del paciente.
+- [ ] **CA-04:** Expedientes y guías aceptan archivos válidos de hasta 200 MB en carpetas locales (rechazando >200 MB o vacíos) manteniendo descarga en `.zip` y fluidez sin incrustar archivos en el registro de datos.
+- [ ] **CA-05:** Diagnóstico/resumen clínico y notas del paciente admiten hasta 10,000 caracteres y ofrecen descarga directa y legible del diagnóstico.
+- [ ] **CA-06:** Doctor exporta copia `.zip` completa de su sesión (perfil, pacientes, citas, récipes, plantilla, expedientes y guías) y la restaura íntegra desde **"Carga tu copia de seguridad"** en el inicio de sesión o dentro de su sesión activa, rechazando `.zip` inválidos sin pérdida de datos.

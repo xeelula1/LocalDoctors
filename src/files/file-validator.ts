@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const MAX_FILE_SIZE_BYTES = 26_214_400; // 25 MB
+export const MAX_FILE_SIZE_BYTES = 200 * 1024 * 1024; // 200 MB
 
 export class BadRequestError extends Error {
   public readonly statusCode = 400;
@@ -226,23 +226,26 @@ export function resolveUniqueFilePath(
   }
 }
 
-/**
- * Validates size, extension whitelist, and magic bytes for an uploaded file buffer.
- */
-export function validateUploadedFile(
-  originalName: string,
-  buffer: Buffer,
-  claimedMime?: string
-): ValidatedFileMeta {
-  if (!buffer || buffer.length === 0) {
+function validateFileSize(sizeBytes: number): void {
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
     throw new BadRequestError('El archivo no puede estar vacío.', 'EMPTY_FILE');
   }
 
-  if (buffer.length > MAX_FILE_SIZE_BYTES) {
+  if (sizeBytes > MAX_FILE_SIZE_BYTES) {
     throw new PayloadTooLargeError(
-      'El archivo excede el tamaño máximo permitido de 25 MB.',
+      'El archivo excede el tamaño máximo permitido de 200 MB.',
       'FILE_TOO_LARGE'
     );
+  }
+}
+
+function validateFileHeaderAndMetadata(
+  originalName: string,
+  headerBuffer: Buffer,
+  claimedMime?: string
+): ValidatedFileMeta {
+  if (!headerBuffer || headerBuffer.length === 0) {
+    throw new BadRequestError('El archivo no puede estar vacío.', 'EMPTY_FILE');
   }
 
   const normalizedMime = claimedMime?.split(';')[0].trim().toLowerCase();
@@ -261,7 +264,7 @@ export function validateUploadedFile(
     );
   }
 
-  if (!formatSpec.matchesMagic(buffer)) {
+  if (!formatSpec.matchesMagic(headerBuffer)) {
     throw new BadRequestError(
       'El contenido del archivo no coincide con la extensión declarada.',
       'INVALID_FILE_SIGNATURE'
@@ -273,4 +276,45 @@ export function validateUploadedFile(
     mimeType: formatSpec.mimeType,
     safeOriginalName,
   };
+}
+
+/**
+ * Reads up to `byteCount` header bytes from a file on disk without loading the full file in RAM.
+ */
+export function readFileHeaderBytes(filePath: string, byteCount = 16): Buffer {
+  const safeCount = Math.max(1, Math.min(byteCount, 4096));
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(safeCount);
+    const bytesRead = fs.readSync(fd, buffer, 0, safeCount, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Validates size, extension whitelist, and magic bytes using only the first 16 bytes on disk.
+ */
+export function validateUploadedFileOnDisk(
+  filePath: string,
+  originalName: string,
+  sizeBytes: number,
+  claimedMime?: string
+): ValidatedFileMeta {
+  validateFileSize(sizeBytes);
+  const headerBuffer = readFileHeaderBytes(filePath, 16);
+  return validateFileHeaderAndMetadata(originalName, headerBuffer, claimedMime);
+}
+
+/**
+ * Validates size, extension whitelist, and magic bytes for an uploaded file buffer.
+ */
+export function validateUploadedFile(
+  originalName: string,
+  buffer: Buffer,
+  claimedMime?: string
+): ValidatedFileMeta {
+  validateFileSize(buffer ? buffer.length : 0);
+  return validateFileHeaderAndMetadata(originalName, buffer, claimedMime);
 }

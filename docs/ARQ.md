@@ -625,3 +625,339 @@ CREATE TABLE IF NOT EXISTS audit_log (
   - `npm.cmd run build` *(compila backend TS + frontend Vite + electron TS)*
   - `npx.cmd vitest run tests/test_mod07.test.ts` *(verifica presencia y validez de `electron/assets/*`, compilación `dist/electron/main.js`, `dist/public/index.html`, generación del paquete portable ChromeOS y `iniciar-localdoctors.sh`)*
   - `npm.cmd run package:win` *(genera el instalador `.exe` NSIS en `release/`)*
+
+---
+
+## [GLOBAL v2.1]
+
+### Indicadores de Orquestación v2.1
+- **UI_FRONTEND:** `SI`
+- **Grafo de Ejecución v2.1:** `MOD-08 -> MOD-09 -> MOD-10`
+- **Restricción WDAC / Binarios Nativos:** 100% pure-JS en runtime adicional; **prohibido** instalar paquetes con compilación C++/N-API (`canvas`, `sharp`, `sqlite3`, `better-sqlite3`, `adm-zip` con binarios o librerías nativas de LibreOffice/PDF).
+
+### Paquetes Nuevos Permitidos (Delta sobre Lista Cerrada v2.0.0)
+- **Raíz (`package.json` -> `dependencies`):**
+  - `pdf-lib`: `^1.17.1` *(generación de PDF limpio de diagnóstico/récipe y superposición fiel de texto sobre plantillas `.pdf` respetando membretes y márgenes)*
+  - `jszip`: `^3.10.1` *(inyección XML en plantillas `.docx` preservando estilos/decoraciones y descompresión segura anti Zip-Slip de copias de seguridad `.zip`)*
+- **Frontend (`frontend/package.json`):** Sin dependencias nuevas (`lucide-react`, `react`, `react-dom` existentes cubren toda la UI v2.1).
+
+### Variables de Entorno Adicionales (`.env.example`)
+- Sin variables nuevas obligatorias; opcionales:
+  - `BACKUP_MAX_ZIP_BYTES` *(default `524288000` = 500 MB para subida de respaldo `.zip` en restauración)*
+
+### Árbol de Directorios Adicional v2.1
+```text
+LocalDoctors/
+├── src/
+│   ├── recipes/
+│   │   ├── recipes.schemas.ts
+│   │   ├── recipes.service.ts
+│   │   └── recipes.routes.ts
+│   └── backup/
+│       ├── backup.service.ts
+│       └── backup.routes.ts
+├── frontend/src/
+│   ├── api/
+│   │   ├── recipes.ts
+│   │   └── backup.ts
+│   └── components/
+│       ├── RecipeTemplateModal.tsx
+│       ├── EmitRecipeModal.tsx
+│       └── RestoreBackupModal.tsx
+└── tests/
+    ├── test_mod08.test.ts
+    ├── test_mod09.test.ts
+    └── test_mod10.test.ts
+```
+
+### Rutas de Almacenamiento Local v2.1 (Cero-BLOBs)
+- Temporales de subida (`multer.diskStorage`): `<LOCALDOCTORS_DATA_DIR>/tmp/` *(limpieza obligatoria en `finally`)*
+- Expedientes y guías v2.0.0 (conservadas sin cambios): `<storageDir>/doctors/<doctor_id>/patients/<patient_id>/` y `<storageDir>/doctors/<doctor_id>/guides/`
+- Plantillas de récipe: `<storageDir>/doctor_<doctor_id>/recipe_templates/<stored_name>` (`relative_path`: `doctor_<doctor_id>/recipe_templates/<stored_name>`)
+- Récipes emitidos: `<storageDir>/doctor_<doctor_id>/patient_<patient_id>/recipes/<stored_name>` (`relative_path`: `doctor_<doctor_id>/patient_<patient_id>/recipes/<stored_name>`)
+
+### Esquema Exacto de Datos (DDL SQLite `003_localdoctors_v2_1`)
+
+```sql
+-- 1) Ampliar CHECK de size_bytes a 200 MB (209715200 bytes) en patient_files y doctor_guides
+PRAGMA foreign_keys = OFF;
+BEGIN IMMEDIATE;
+
+DROP TABLE IF EXISTS patient_files_v21;
+CREATE TABLE patient_files_v21 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  doctor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  original_name TEXT NOT NULL,
+  stored_name TEXT NOT NULL,
+  relative_path TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  extension TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 209715200),
+  file_date TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+INSERT INTO patient_files_v21 (
+  id, patient_id, doctor_id, original_name, stored_name, relative_path,
+  mime_type, extension, size_bytes, file_date, created_at
+)
+SELECT
+  id, patient_id, doctor_id, original_name, stored_name, relative_path,
+  mime_type, extension, size_bytes, file_date, created_at
+FROM patient_files;
+DROP TABLE patient_files;
+ALTER TABLE patient_files_v21 RENAME TO patient_files;
+CREATE INDEX IF NOT EXISTS idx_patient_files_patient_doctor
+  ON patient_files(patient_id, doctor_id, file_date DESC);
+
+DROP TABLE IF EXISTS doctor_guides_v21;
+CREATE TABLE doctor_guides_v21 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doctor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'General',
+  original_name TEXT NOT NULL,
+  stored_name TEXT NOT NULL,
+  relative_path TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  extension TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 209715200),
+  file_date TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+INSERT INTO doctor_guides_v21 (
+  id, doctor_id, title, category, original_name, stored_name, relative_path,
+  mime_type, extension, size_bytes, file_date, created_at
+)
+SELECT
+  id, doctor_id, title, category, original_name, stored_name, relative_path,
+  mime_type, extension, size_bytes, file_date, created_at
+FROM doctor_guides;
+DROP TABLE doctor_guides;
+ALTER TABLE doctor_guides_v21 RENAME TO doctor_guides;
+CREATE INDEX IF NOT EXISTS idx_doctor_guides_doctor
+  ON doctor_guides(doctor_id, category, file_date DESC);
+
+-- 2) Tablas de plantillas de récipe y récipes emitidos (cero BLOBs)
+CREATE TABLE IF NOT EXISTS recipe_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doctor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  file_type TEXT NOT NULL CHECK (file_type IN ('pdf', 'docx')),
+  original_name TEXT NOT NULL,
+  relative_path TEXT NOT NULL,
+  margins_json TEXT NOT NULL DEFAULT '{"top":120,"right":48,"bottom":72,"left":48,"fontSize":11}',
+  is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_recipe_templates_doctor
+  ON recipe_templates(doctor_id, is_active, id DESC);
+
+CREATE TABLE IF NOT EXISTS patient_recipes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doctor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+  appointment_id INTEGER REFERENCES appointments(id) ON DELETE SET NULL,
+  template_id INTEGER REFERENCES recipe_templates(id) ON DELETE SET NULL,
+  patient_name TEXT NOT NULL,
+  recipe_text TEXT NOT NULL,
+  file_type TEXT NOT NULL CHECK (file_type IN ('pdf', 'docx')),
+  original_name TEXT NOT NULL,
+  relative_path TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_patient_recipes_patient_doctor
+  ON patient_recipes(patient_id, doctor_id, created_at DESC, id DESC);
+
+INSERT INTO schema_migrations (version) VALUES ('003_localdoctors_v2_1');
+
+COMMIT;
+PRAGMA foreign_keys = ON;
+```
+
+---
+
+## [MOD-08] Recordatorios Calendario Hoy/Mañana, Archivos 200 MB (Disk Streaming), Diagnóstico/Notas 10,000 Chars y Descarga
+
+### Archivos Exactos (Whitelist)
+- **Modificar (Backend y Config):** `package.json` *(agregar `pdf-lib: ^1.17.1`)*, `src/config.ts`, `src/database/migrations.ts`, `src/notifications/reminders.service.ts`, `src/notifications/reminders.routes.ts`, `src/files/file-validator.ts`, `src/files/files.service.ts`, `src/files/files.routes.ts`, `src/patients/patients.schemas.ts`, `src/patients/patients.service.ts`, `src/patients/patients.routes.ts`, `src/appointments/appointments.schemas.ts`
+- **Modificar (Frontend SPA):** `frontend/src/types/api.ts`, `frontend/src/api/reminders.ts`, `frontend/src/api/patients.ts`, `frontend/src/utils/files.ts`, `frontend/src/components/RemindersPopover.tsx`, `frontend/src/components/PatientFormModal.tsx`, `frontend/src/components/AppointmentModal.tsx`, `frontend/src/pages/AppointmentsPage.tsx`, `frontend/src/pages/PatientsPage.tsx`, `frontend/src/App.tsx`
+- **Modificar / Crear (Tests):** `tests/test_mod04.test.ts` *(ajustar prueba de corte `in30h` a `+72h` para respetar nueva regla calendario)*, `tests/test_mod05.test.ts` *(evitar asignar `200 MB` en RAM con `Buffer.alloc` en test HTTP)*, `tests/test_mod08.test.ts`
+
+### Firmas y Contratos `Input -> Output`
+- `src/config.ts`:
+  - `MAX_FILE_SIZE_BYTES = 200 * 1024 * 1024` (`209_715_200` bytes).
+  - `export interface AppConfig { ...; tmpDir: string; maxFileSizeBytes: number; ... }` *(añade `tmpDir: path.join(dataDir, 'tmp')`)*.
+- `src/database/migrations.ts`:
+  - `export interface MigrationResult { applied: boolean; backupPath: string | null; migratedDoctors: number; migratedPatients: number; removedLegacyTables: string[]; appliedVersions?: string[]; }`
+  - `runMigrations(db: DatabaseSync, dbFilePath?: string): MigrationResult` *(aplica `002_localdoctors_v2` si falta y luego de forma idempotente `003_localdoctors_v2_1` incluyendo el bloque DDL completo v2.1 de `[GLOBAL v2.1]` + `PRAGMA foreign_key_check`)*.
+- `src/notifications/reminders.service.ts`:
+  - `export interface AppointmentReminderDTO { appointment_id: number; patient_id: number; patient_name: string; date_time: string; reason: string; hours_remaining: number; day_label: 'Hoy' | 'Mañana'; message: string; }`
+  - `export function getUpcoming24hReminders(db: DatabaseSync, doctorId: number, now?: Date, tzOffsetMinutes?: number): AppointmentReminderDTO[]`
+    - `tzOffsetMinutes` sigue convención JS `Date.getTimezoneOffset()` (`UTC - local` en minutos; default `now.getTimezoneOffset()`).
+    - Calcula `todayEndMs` (23:59:59.999 local de hoy) y `tomorrowEndMs` (23:59:59.999 local de mañana); `maxMs = Math.max(nowMs + 24 * 3_600_000, tomorrowEndMs)`.
+    - Filtra `nowMs <= appointmentMs <= maxMs`, `status IN ('scheduled', 'confirmed')`, `reminder_dismissed = 0`, `p.deleted_at IS NULL`.
+    - Asigna `day_label = appointmentMs <= todayEndMs ? 'Hoy' : 'Mañana'`.
+- `src/notifications/reminders.routes.ts`:
+  - `GET /api/reminders?tzOffsetMinutes=<int -840..840>` -> `200 { reminders: AppointmentReminderDTO[] }` | `400` *(si `tzOffsetMinutes` inválido)* | `401`.
+- `src/files/file-validator.ts`:
+  - `export const MAX_FILE_SIZE_BYTES = 200 * 1024 * 1024;`
+  - `export function readFileHeaderBytes(filePath: string, byteCount?: number): Buffer` *(default `byteCount = 16`; abre descriptor con `fs.openSync(filePath, 'r')`, lee `<= 16` bytes con `fs.readSync`, cierra en `finally`; jamás carga el archivo entero en RAM)*.
+  - `export function validateUploadedFileOnDisk(filePath: string, originalName: string, sizeBytes: number, claimedMime?: string): ValidatedFileMeta` *(lanza `BadRequestError` `400` si vacío `sizeBytes <= 0`, MIME bloqueado, extensión no permitida o magic bytes de los primeros 16 bytes inválidos; `PayloadTooLargeError` `413` si `sizeBytes > MAX_FILE_SIZE_BYTES`)*.
+  - Mantener `validateUploadedFile(originalName, buffer, claimedMime)` actualizado a `200 MB` para compatibilidad.
+- `src/files/files.routes.ts` & `src/files/files.service.ts`:
+  - `multer.diskStorage({ destination: tmpDir, filename: () => crypto.randomUUID() + ext })` con `limits: { fileSize: MAX_FILE_SIZE_BYTES, files: 1 }`.
+  - Limpieza automática garantizada de `req.file.path` en `finally` (y en error de validación / `MulterError`).
+  - `savePatientFile` y `saveDoctorGuide` validan con `validateUploadedFileOnDisk` (si `file.path` existe) y mueven/copian archivo a carpeta final usando `fs.renameSync` con fallback `EXDEV` (`copyFileSync` + `rmSync`).
+- `src/patients/patients.schemas.ts` & `src/appointments/appointments.schemas.ts`:
+  - `clinical_summary`: `optionalTrimmedString(10_000, 'clinical_summary')`.
+  - `notes` en `createAppointmentSchema` y `updateAppointmentSchema`: `z.string().trim().max(10_000, 'Las notas no pueden exceder 10000 caracteres.').nullable().optional()`.
+- `src/patients/patients.service.ts` & `src/patients/patients.routes.ts`:
+  - `export async function generatePatientDiagnosisDownload(db: DatabaseSync, doctorId: number, patientId: number, format: 'pdf' | 'txt'): Promise<{ buffer: Buffer; filename: string; mimeType: string }>`
+    - Si `clinical_summary` está vacío/null **y** ninguna cita del paciente tiene `notes` no vacías -> lanza `BadRequestError('El paciente no tiene diagnóstico ni notas clínicas registradas para descargar.', 'EMPTY_DIAGNOSIS')` (`400`).
+    - `format === 'pdf'`: genera PDF multipágina legible con `pdf-lib` (`StandardFonts.Helvetica` + `HelveticaBold`, sanitizando caracteres fuera de WinAnsi) incluyendo datos del paciente, médico, fecha de emisión, resumen clínico/diagnóstico y notas cronológicas de consultas.
+    - `format === 'txt'`: genera texto plano UTF-8 estructurado con los mismos campos.
+  - `GET /api/patients/:id/diagnosis/download?format=pdf|txt` *(default `pdf`; `authenticateDoctor`)* -> `200` (`application/pdf` o `text/plain; charset=utf-8`, `Content-Disposition: attachment`) | `400` (`EMPTY_DIAGNOSIS` o formato inválido) | `404`.
+
+### Reglas y Restricciones
+- **Mapeo PRD:** `MVP-01`, `MVP-03`, `MVP-04`, `RN-01`, `RN-03`, `RN-04`, `CA-01`, `CA-04`, `CA-05`.
+- **Alerta Visual Inmediata y Sin Falsas Alertas (`RN-01`, `CA-01`):**
+  - En `frontend/src/App.tsx`, `RemindersPopover` se refresca inmediatamente al crear o editar una cita (desde `AppointmentModal`, `AppointmentsPage` o `PatientsPage`).
+  - Cuando `reminders.length > 0` y aparecen nuevos recordatorios (al iniciar sesión o al guardar cita para hoy/mañana), la app muestra un banner de alerta visual en `App.tsx` + toast informativo (`Hoy` / `Mañana`); si `reminders.length === 0`, no muestra banner ni alerta.
+- **Zero-RAM en Subida 200 MB (`RN-03`):** Prohibido usar `multer.memoryStorage()` o `fs.readFileSync(fullPath)` en validación de archivos de expedientes/guías; solo se leen los primeros `16` bytes del descriptor en disco.
+
+### Verificación Exacta
+- **Comandos:**
+  - `npx.cmd vitest run tests/test_mod08.test.ts`
+  - `npx.cmd vitest run tests/test_mod04.test.ts tests/test_mod05.test.ts`
+  - `npm.cmd run build:frontend`
+- **Casos obligatorios (`tests/test_mod08.test.ts`):**
+  1. Recordatorios calendario: cita para mañana a las `23:30` (>24 h desde `now = 09:00` local con `tzOffsetMinutes`) aparece en `GET /api/reminders` con `day_label === 'Mañana'`; cita de hoy aparece con `day_label === 'Hoy'`; cita pasado mañana no aparece.
+  2. Subida con `multer.diskStorage`: archivo válido de prueba se valida leyendo primeros 16 bytes, se limpia el archivo temporal de `tmp/`, y `validateUploadedFileOnDisk` sobre archivo sparse de `200 MB + 1 byte` lanza `PayloadTooLargeError` (`413`) sin cargar 200 MB en RAM; `patient_files` permite `size_bytes = 100 * 1024 * 1024` tras migración `003_localdoctors_v2_1`.
+  3. `clinical_summary` y `notes` aceptan exactamente `10_000` caracteres (`201`/`200`) y rechazan `10_001` (`400`).
+  4. `GET /api/patients/:id/diagnosis/download`: paciente sin diagnóstico ni notas -> `400 EMPTY_DIAGNOSIS`; con diagnóstico -> `200 application/pdf` (`%PDF`) y `?format=txt` -> `200 text/plain` con nombre del paciente y fecha; otro doctor -> `404`.
+
+---
+
+## [MOD-09] Plantillas de Récipes (`.pdf` / `.docx`) y Emisión/Historial de Récipes
+
+### Archivos Exactos (Whitelist)
+- **Modificar (Backend):** `package.json` *(asegurar `jszip: ^3.10.1` y `pdf-lib: ^1.17.1`)*, `src/database/migrations.ts` *(verificar `recipe_templates` y `patient_recipes` en `003_localdoctors_v2_1`)*, `src/app.ts` *(montar rutas de récipes)*
+- **Crear (Backend):** `src/recipes/recipes.schemas.ts`, `src/recipes/recipes.service.ts`, `src/recipes/recipes.routes.ts`
+- **Modificar (Frontend SPA):** `frontend/src/types/api.ts`, `frontend/src/api/index.ts`, `frontend/src/components/Sidebar.tsx`, `frontend/src/App.tsx`, `frontend/src/pages/AppointmentsPage.tsx`, `frontend/src/pages/PatientsPage.tsx`
+- **Crear (Frontend SPA):** `frontend/src/api/recipes.ts`, `frontend/src/components/RecipeTemplateModal.tsx`, `frontend/src/components/EmitRecipeModal.tsx`
+- **Crear (Tests):** `tests/test_mod09.test.ts`
+
+### Firmas y Contratos `Input -> Output`
+- `src/recipes/recipes.schemas.ts`:
+  - `recipeMarginsSchema`: `{ top: number (20..500, default 120), right: number (15..250, default 48), bottom: number (20..400, default 72), left: number (15..250, default 48), fontSize: number (8..20, default 11) }`
+  - `updateRecipeTemplateSchema`: `{ name?: string (1..120), is_active?: boolean, margins?: recipeMarginsSchema }`
+  - `createPatientRecipeSchema`: `{ appointment_id?: int > 0 | null, template_id?: int > 0 | null, recipe_text: string (trim, min 1, max 10_000), issue_date?: YYYY-MM-DD }`
+- `src/recipes/recipes.service.ts`:
+  - `export interface RecipeMargins { top: number; right: number; bottom: number; left: number; fontSize: number; }`
+  - `export interface RecipeTemplateDTO { id: number; doctor_id: number; name: string; file_type: 'pdf' | 'docx'; original_name: string; relative_path: string; margins: RecipeMargins; is_active: boolean; created_at: string; }`
+  - `export interface PatientRecipeDTO { id: number; doctor_id: number; patient_id: number; appointment_id: number | null; template_id: number | null; patient_name: string; recipe_text: string; file_type: 'pdf' | 'docx'; original_name: string; relative_path: string; created_at: string; }`
+  - `listRecipeTemplates(db: DatabaseSync, doctorId: number): RecipeTemplateDTO[]`
+  - `saveRecipeTemplate(db: DatabaseSync, storageDir: string, doctorId: number, file: Express.Multer.File, meta: { name?: string; margins?: Partial<RecipeMargins>; activate?: boolean }): Promise<RecipeTemplateDTO>`
+    - Acepta solo `.pdf` o `.docx` no vacíos `<= 25 MB` (`26_214_400` bytes).
+    - Valida integridad real: `PDFDocument.load(bytes)` para `.pdf`; `JSZip.loadAsync(bytes)` verificando presencia de `word/document.xml` para `.docx` -> si corrupto lanza `BadRequestError` (`400`, `'CORRUPT_TEMPLATE'`).
+    - Guarda en `<storageDir>/doctor_<doctorId>/recipe_templates/<stored_name>`.
+    - Si `activate !== false`, desactiva previas del doctor (`is_active = 0`) y guarda nueva con `is_active = 1`.
+  - `updateRecipeTemplate(db: DatabaseSync, doctorId: number, templateId: number, input: UpdateRecipeTemplateInput): RecipeTemplateDTO`
+  - `getRecipeTemplateFile(db: DatabaseSync, storageDir: string, doctorId: number, templateId: number): { fullPath: string; template: RecipeTemplateDTO }`
+  - `deleteRecipeTemplate(db: DatabaseSync, storageDir: string, doctorId: number, templateId: number): void`
+  - `listPatientRecipes(db: DatabaseSync, doctorId: number, patientId: number): PatientRecipeDTO[]`
+  - `emitPatientRecipe(db: DatabaseSync, storageDir: string, doctorId: number, patientId: number, input: CreatePatientRecipeInput): Promise<PatientRecipeDTO>`
+    - Verifica paciente activo perteneciente a `doctorId` (`404` si no). Si `appointment_id` se envía, verifica que pertenezca a `(doctorId, patientId)` (`404` si no).
+    - Resuelve plantilla (`input.template_id` o activa del doctor); si no hay plantilla activa (`null`), genera `.pdf` limpio estándar (`RN-02`).
+    - **Render `.pdf` (`pdf-lib`):** Carga plantilla PDF, preserva páginas/membrete, dibuja encabezado (`Paciente`, `Fecha`, `Médico`) y `recipe_text` con salto de línea automático respetando `margins` (`top`, `right`, `bottom`, `left`, `fontSize`) y paginando copiando la plantilla si el texto excede `bottom`.
+    - **Render `.docx` (`jszip`):** Carga archivo `.docx`, preserva `styles.xml`, `header*.xml`, `footer*.xml`, `media/*` y decoraciones; procesa `word/document.xml` escapando XML y reemplazando marcadores `{{PACIENTE}}`, `{{FECHA}}`, `{{RECETA}}`, `{{DOCTOR}}` (incluyendo runs divididos dentro de `<w:p>`), o si no existen marcadores, inserta párrafos `<w:p>` limpios dentro de `<w:body>` justo antes de `<w:sectPr` (o `</w:body>`).
+    - Guarda en `<storageDir>/doctor_<doctorId>/patient_<patientId>/recipes/<stored_name>` e inserta en `patient_recipes`.
+  - `getPatientRecipeForDownload(db: DatabaseSync, storageDir: string, doctorId: number, patientId: number, recipeId: number): { fullPath: string; recipe: PatientRecipeDTO; mimeType: string }`
+- `src/recipes/recipes.routes.ts` *(todo con `authenticateDoctor` y `multer.diskStorage` en `tmpDir` con limpieza en `finally`)*:
+  - `GET /api/recipe-templates` -> `200 { templates: RecipeTemplateDTO[] }`
+  - `POST /api/recipe-templates` -> `201 { template: RecipeTemplateDTO }` | `400` | `413`
+  - `PATCH /api/recipe-templates/:id` -> `200 { template: RecipeTemplateDTO }` | `400` | `404`
+  - `GET /api/recipe-templates/:id/file` (`?inline=1`) -> `200` stream | `404`
+  - `DELETE /api/recipe-templates/:id` -> `200 { deleted: true }` | `404`
+  - `GET /api/patients/:patientId/recipes` -> `200 { recipes: PatientRecipeDTO[] }` | `404`
+  - `POST /api/patients/:patientId/recipes` -> `201 { recipe: PatientRecipeDTO }` | `400` | `404`
+  - `GET /api/patients/:patientId/recipes/:recipeId/download` (`?inline=1`) -> `200` stream (`inline` si `?inline=1` en PDF) | `404`
+- `src/app.ts`:
+  - Montar `app.use('/api/recipe-templates', recipeTemplatesRouter)` y `app.use('/api/patients', patientRecipesRouter)`.
+
+### Reglas y Restricciones
+- **Mapeo PRD:** `MVP-02`, `RN-02`, `CA-02`, `CA-03`.
+- **Flujo Automático al Completar Consulta (`CA-03`, `RN-02`):**
+  - En `AppointmentsPage.tsx` y `PatientsPage.tsx`, al transicionar una cita a `status === 'completed'` (desde un estado distinto de `completed`), se abre automáticamente `EmitRecipeModal` precargado con paciente, cita y plantilla activa (o formato limpio estándar si no hay plantilla).
+  - Cancelar o cerrar `EmitRecipeModal` nunca revierte `status = 'completed'`.
+  - Botón `"Imprimir"` en `EmitRecipeModal` / historial de récipes: si `file_type === 'pdf'`, carga `?inline=1` vía `fetch` autenticado en Blob URL dentro de `<iframe>` oculto y dispara `contentWindow.print()`; si `file_type === 'docx'`, imprime vista limpia estructurada y permite descargar el `.docx` con membrete intacto.
+
+### Verificación Exacta
+- **Comandos:**
+  - `npx.cmd vitest run tests/test_mod09.test.ts`
+  - `npm.cmd run build:frontend`
+- **Casos obligatorios (`tests/test_mod09.test.ts`):**
+  1. Subida de plantilla `.pdf` válida y `.docx` válida -> `201`; rechazo de archivo vacío, `.txt`/`.exe` o `.pdf`/`.docx` corruptos -> `400`.
+  2. Ajuste de `margins` e `is_active` vía `PATCH /api/recipe-templates/:id` (solo una plantilla activa por doctor) y vista/descarga vía `GET /api/recipe-templates/:id/file?inline=1`.
+  3. Emisión sobre plantilla `.pdf` (`POST /api/patients/:patientId/recipes`) guarda archivo válido `%PDF` en `storage/doctor_<id>/patient_<pid>/recipes/`, registra en `patient_recipes` (cero BLOBs) y descarga con `Content-Disposition: inline` si `?inline=1`.
+  4. Emisión sobre plantilla `.docx` con `{{PACIENTE}}`/`{{RECETA}}` y sin marcadores (inyección antes de `<w:sectPr>`) preserva otros archivos internos del `.docx` (`styles.xml`/`header1.xml`) e inyecta texto escapado correctamente.
+  5. Emisión sin plantilla activa genera `.pdf` limpio estándar (`template_id = null`); aislamiento total entre Doctor A y Doctor B (`404`).
+
+---
+
+## [MOD-10] Copia de Seguridad Portátil (`.zip`) y Restauración ("Carga tu copia de seguridad")
+
+### Archivos Exactos (Whitelist)
+- **Crear (Backend):** `src/backup/backup.service.ts`, `src/backup/backup.routes.ts`
+- **Modificar (Backend):** `src/config.ts` *(opcional `backupMaxZipBytes: number`, default `500 * 1024 * 1024`)*, `src/app.ts` *(montar `app.use('/api/backup', backupRoutes)`)*
+- **Crear (Frontend SPA):** `frontend/src/api/backup.ts`, `frontend/src/components/RestoreBackupModal.tsx`
+- **Modificar (Frontend SPA):** `frontend/src/types/api.ts`, `frontend/src/api/index.ts`, `frontend/src/pages/AuthPage.tsx` *(botón/ventana `"Carga tu copia de seguridad"`)*, `frontend/src/components/Sidebar.tsx`, `frontend/src/App.tsx` *(opciones `"Exportar copia (.zip)"` y `"Carga tu copia de seguridad"` desde sesión activa)*
+- **Crear (Tests):** `tests/test_mod10.test.ts`
+
+### Firmas y Contratos `Input -> Output`
+- `src/backup/backup.service.ts`:
+  - `export interface RestoreBackupSummary { patients_restored: number; appointments_restored: number; recipe_templates_restored: number; patient_recipes_restored: number; patient_files_restored: number; doctor_guides_restored: number; }`
+  - `export interface RestoreBackupResponseDTO { token: string; doctor: DoctorPublicDTO; summary: RestoreBackupSummary; }`
+  - `export function assertSafeZipEntryPath(entryPath: string): string` *(anti Zip-Slip: rechaza rutas vacías, `\0`, `\\`, `/`, unidades Windows `C:`, segmentos `.` o `..`; exige que los adjuntos inicien con `files/`)*
+  - `export async function exportDoctorBackupZip(db: DatabaseSync, storageDir: string, doctorId: number, res: Response): Promise<void>`
+    - Consulta exclusivamente datos del `doctorId` autenticado: usuario doctor (incluyendo `password_hash`), `patients` (`assigned_doctor_id = ?`), `appointments` (`doctor_id = ?`), `recipe_templates`, `patient_recipes`, `patient_files`, `doctor_guides`.
+    - Construye `manifest.json` (`format: 'localdoctors-backup'`, `version: '2.1'`) y empaqueta en streaming con `yazl.ZipFile` (`manifest.json` + archivos reales existentes en disco bajo `files/<relative_path>`).
+  - `export async function restoreDoctorBackupZip(db: DatabaseSync, storageDir: string, zipFilePath: string, password: string): Promise<RestoreBackupResponseDTO>`
+    - Valida archivo `.zip` no vacío en disco (magic bytes `PK\x03\x04` en primeros 16 bytes) y abre con `JSZip.loadAsync`.
+    - Valida cada entrada contra Zip-Slip (`assertSafeZipEntryPath`) y tamaño máximo anti zip-bomb (`totalUncompressed <= 1024 * 1024 * 1024`).
+    - Extrae y valida `manifest.json` con Zod (`format === 'localdoctors-backup'`, `version === '2.1'`, `doctor.role === 'doctor'`, `password_hash` válido).
+    - **Seguridad Obligatoria:** Verifica `await bcrypt.compare(password, manifest.doctor.password_hash)` -> si falla, lanza `UnauthorizedError('Contraseña incorrecta para esta copia de seguridad.')` (`401`) sin modificar BD ni disco.
+    - Si ya existe en `users` un registro con `LOWER(email) = LOWER(manifest.doctor.email)`:
+      - Si `existing.role !== 'doctor'` -> lanza `ConflictError` (`409`).
+      - Verifica adicionalmente `await bcrypt.compare(password, existing.password_hash)` -> si no coincide con el doctor local existente, lanza `UnauthorizedError('La contraseña no coincide con la cuenta local existente.')` (`401`) para impedir suplantación.
+      - Reutiliza `existing.id`; si el email es nuevo, resuelve colisión de `username` si otro usuario ya lo usa e inserta nuevo doctor en `users`.
+    - Dentro de `BEGIN IMMEDIATE ... COMMIT` en SQLite:
+      - Remapea IDs con `Map<number, number>` (`patientIdMap`, `appointmentIdMap`, `templateIdMap`) e inserta todas las entidades respetando `assigned_doctor_id` / `doctor_id = targetDoctorId`.
+      - Extrae y escribe cada archivo físico desde el `.zip` en `storageDir` (`doctors/<targetDoctorId>/...` para `patient_files`/`doctor_guides`; `doctor_<targetDoctorId>/...` para `recipe_templates`/`patient_recipes`) usando `assertConfinedPath` y `resolveUniqueFilePath`, registrando `writtenPaths`.
+      - Registra sesión en `recent_sessions` (Top 3), hace `COMMIT` y genera JWT con `verifyDoctorToken`-compatible payload.
+    - En caso de cualquier error: ejecuta `ROLLBACK` en SQLite y elimina todos los archivos en `writtenPaths` (cero datos parciales ni mezcla/borrado de otros doctores).
+- `src/backup/backup.routes.ts` (montado en `/api/backup`):
+  - `GET /api/backup/export` (con `authenticateDoctor`) -> `200 application/zip` (`Content-Disposition: attachment; filename="localdoctors-respaldo-<username>-<YYYY-MM-DD>.zip"`) | `401`
+  - `POST /api/backup/restore` (sin JWT previo; `authRateLimiter` + `multer.diskStorage` en `tmpDir` aceptando campo `file` + `req.body.password`; limpia `req.file.path` en `finally`) -> `200 RestoreBackupResponseDTO` | `400` *(ZIP corrupto / Zip-Slip / manifest inválido / falta contraseña)* | `401` *(contraseña incorrecta)* | `409` | `413`
+
+### Reglas y Restricciones
+- **Mapeo PRD:** `MVP-05`, `RN-05`, `CA-06`.
+- **Aislamiento y No Destrucción (`RN-05`):**
+  - Exportar nunca incluye registros de otros doctores ni `.jwt_secret`.
+  - Restaurar nunca ejecuta `DELETE` ni `TRUNCATE` sobre otros doctores, sus pacientes, citas o archivos locales existentes.
+- **UI `"Carga tu copia de seguridad"` (`CA-06`):**
+  - Accesible desde `AuthPage.tsx` (en máquina nueva sin sesión previa) y desde `Sidebar.tsx` / `App.tsx` (en sesión activa).
+  - Al completarse `200`, guarda `token` vía `setAuthToken(res.token)`, actualiza `doctor` en `App.tsx`, muestra resumen de registros restaurados y entra directo a la sesión del doctor restaurado.
+
+### Verificación Exacta
+- **Comandos:**
+  - `npx.cmd vitest run tests/test_mod10.test.ts`
+  - `npm.cmd run build`
+  - `npm.cmd test`
+- **Casos obligatorios (`tests/test_mod10.test.ts`):**
+  1. Doctor A con paciente, cita, plantilla de récipe, récipe emitido, expediente y guía exporta `.zip` vía `GET /api/backup/export`; el ZIP contiene `manifest.json` y archivos reales bajo `files/`, y excluye totalmente registros del Doctor B.
+  2. En una BD limpia con un Doctor C preexistente, `POST /api/backup/restore` sin JWT previo y con la contraseña correcta del Doctor A restaura 100% los datos y archivos físicos remapeados (con nuevos IDs) bajo `storage/`, actualiza `recent_sessions`, devuelve `{ token, doctor, summary }` funcional y mantiene intactos los datos del Doctor C.
+  3. Contraseña incorrecta en `POST /api/backup/restore` devuelve `401` sin crear doctor ni archivos en disco.
+  4. Archivo no-ZIP, `manifest.json` manipulado/corrupto o entrada Zip-Slip (`../escape.txt`) devuelven `400` con rollback completo (cero filas parciales en SQLite y cero archivos huérfanos en `storage/`).
+
